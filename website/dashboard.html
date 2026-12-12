@@ -1,0 +1,288 @@
+
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#0b100e">
+
+    <title>داشبورد | تسک منیجر</title>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+
+    <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="dashboard.css">
+</head>
+
+<body>
+
+<div class="layout">
+
+    <aside class="sidebar" id="sidebar">
+
+        <a href="index.html" class="brand">
+            <span class="brand-icon">✓</span>
+            تسک<span>منیجر</span>
+        </a>
+
+        <div class="side-label">منوی اصلی</div>
+
+        <nav class="side-menu">
+
+            <a href="dashboard.html" class="side-link active">
+                ▦ <span>داشبورد</span>
+            </a>
+
+            <a href="dashboard.html#tasks" class="side-link">
+                ☷ <span>همه وظایف</span>
+            </a>
+
+            <a href="weekly.html" class="side-link">
+                ◷ <span>برنامه هفتگی</span>
+            </a>
+
+        </nav>
+
+        <div class="side-label">حساب کاربری</div>
+
+        <nav class="side-menu">
+
+            <a href="#" class="side-link">
+                ⚙ <span>تنظیمات</span>
+            </a>
+
+            <a href="index.html" class="side-link">
+                ↩ <span>بازگشت به صفحه اصلی</span>
+            </a>
+
+        </nav>
+
+        <div class="sidebar-bottom">
+
+            <div class="profile-avatar">T</div>
+
+            <div>
+                <strong>کاربر مهمان</strong>
+                <small>حساب آزمایشی</small>
+            </div>
+
+        </div>
+
+    </aside>
+
+    <main class="main-content">
+
+        <header class="topbar">
+
+            <div class="topbar-right">
+
+                <button class="menu-toggle" id="menuToggle">
+                    ☰
+                </button>
+
+                <div>
+                    <h1>داشبورد</h1>
+                    <p>مدیریت و برنامه‌ریزی وظایف</p>
+                </div>
+
+            </div>
+
+            <div class="today-date" id="todayDate"></div>
+
+        </header>
+
+        <section class="welcome">
+
+            <div>
+                <span>مدیریت هوشمند زمان</span>
+
+                <h2>برای روزهای پیش رو برنامه داشته باش!</h2>
+
+                <p>
+                    وظایفت را ثبت کن، زمان‌بندی کن و پیشرفتت را ببین.
+                </p>
+            </div>
+
+            <div class="welcome-icon">✦</div>
+
+        </section>
+
+        <section class="stats-grid">
+
+            <article class="stat-card">
+                <div class="stat-icon">☷</div>
+                <span>کل وظایف</span>
+                <strong id="totalCount">۰</strong>
+                <small>تمام وظایف ثبت‌شده</small>
+            </article>
+
+            <article class="stat-card">
+                <div class="stat-icon green-icon">✓</div>
+                <span>انجام‌شده</span>
+                <strong id="completedCount">۰</strong>
+                <small>وظایف تکمیل‌شده</small>
+            </article>
+
+            <article class="stat-card">
+                <div class="stat-icon orange-icon">◷</div>
+                <span>در انتظار</span>
+                <strong id="pendingCount">۰</strong>
+                <small>وظایف باقی‌مانده</small>
+            </article>
+
+            <article class="stat-card">
+                <div class="stat-icon blue-icon">↗</div>
+                <span>درصد پیشرفت</span>
+                <strong id="progressCount">۰٪</strong>
+                <small>عملکرد کلی شما</small>
+            </article>
+
+        </section>
+
+        <section class="content-grid" id="tasks">
+
+            <div class="tasks-panel">
+
+                <div class="panel-heading">
+                    <div>
+                        <h3>مدیریت وظایف</h3>
+                        <p>کارهای امروز و روزهای آینده</p>
+                    </div>
+                </div>
+
+                <!-- فرم افزودن وظیفه بدون تاریخ -->
+                <form class="add-task" id="taskForm">
+
+                    <input
+                        type="text"
+                        id="taskInput"
+                        placeholder="عنوان وظیفه را بنویس..."
+                        maxlength="100"
+                        required
+                    >
+
+                    <div class="form-row">
+
+                        <div class="form-field">
+
+                            <label for="taskPriority">اولویت</label>
+
+                            <select id="taskPriority">
+
+                                <option value="low">کم</option>
+
+                                <option value="medium" selected>
+                                    متوسط
+                                </option>
+
+                                <option value="high">زیاد</option>
+
+                            </select>
+
+                        </div>
+
+                        <button type="submit" class="add-button">
+                            + افزودن وظیفه
+                        </button>
+
+                    </div>
+
+                </form>
+
+                <div class="filter-area">
+
+                    <div class="filter-field">
+
+                        <label for="dateFilter">نمایش برنامه</label>
+
+                        <select id="dateFilter">
+                            <option value="all">تمام تاریخ‌ها</option>
+                            <option value="today">فقط امروز</option>
+                            <option value="week">۷ روز آینده</option>
+                        </select>
+
+                    </div>
+
+                    <div class="filter-field">
+
+                        <label for="statusFilter">وضعیت وظایف</label>
+
+                        <select id="statusFilter">
+                            <option value="all">همه</option>
+                            <option value="pending">در انتظار</option>
+                            <option value="completed">انجام‌شده</option>
+                        </select>
+
+                    </div>
+
+                </div>
+
+                <div class="task-list" id="taskList">
+
+                    <div class="empty-state">
+                        هنوز وظیفه‌ای ثبت نکرده‌ای.
+                    </div>
+
+                </div>
+
+            </div>
+
+            <aside class="progress-panel">
+
+                <div class="panel-heading">
+                    <div>
+                        <h3>گزارش عملکرد</h3>
+                        <p>وضعیت کلی وظایف</p>
+                    </div>
+                </div>
+
+                <div class="progress-circle" id="progressCircle">
+
+                    <div>
+                        <strong id="circlePercent">۰٪</strong>
+                        <small>پیشرفت</small>
+                    </div>
+
+                </div>
+
+                <div class="progress-description">
+
+                    <strong id="progressMessage">شروع کن!</strong>
+
+                    <p>
+                        هر وظیفه‌ای که انجام می‌دهی،
+                        یک قدم به هدفت نزدیک‌تر می‌شوی.
+                    </p>
+
+                </div>
+
+                <div class="report-row">
+                    <span>انجام‌شده</span>
+                    <strong id="reportCompleted">۰</strong>
+                </div>
+
+                <div class="report-row">
+                    <span>باقی‌مانده</span>
+                    <strong id="reportPending">۰</strong>
+                </div>
+
+            </aside>
+
+        </section>
+
+        <footer>
+            ساخته‌شده برای مدیریت بهتر زمان
+        </footer>
+
+    </main>
+
+</div>
+
+<script src="dashboard.js"></script>
+
+</body>
+</html>
