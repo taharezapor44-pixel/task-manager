@@ -7,6 +7,11 @@ const taskList = document.getElementById("taskList");
 const dateFilter = document.getElementById("dateFilter");
 const statusFilter = document.getElementById("statusFilter");
 
+const API_URL = "/api/tasks";
+
+let tasks = [];
+let isLoading = false;
+
 const numberFa = number =>
     new Intl.NumberFormat("fa-IR").format(number);
 
@@ -32,7 +37,22 @@ function addDays(dateString, days) {
 const today = getToday();
 const lastAllowedDate = addDays(today, 7);
 
-// نمایش تاریخ امروز در بالای داشبورد
+// تبدیل اطلاعات دیتابیس به ساختار موردنیاز سایت
+function normalizeTask(task) {
+    const createdAt = task.created_at
+        ? new Date(task.created_at)
+        : new Date();
+
+    return {
+        id: task.id,
+        title: task.title,
+        priority: task.priority,
+        completed: task.completed,
+        date: toISODate(createdAt)
+    };
+}
+
+// تاریخ امروز در داشبورد
 document.getElementById("todayDate").textContent =
     new Intl.DateTimeFormat("fa-IR", {
         weekday: "long",
@@ -41,28 +61,48 @@ document.getElementById("todayDate").textContent =
         year: "numeric"
     }).format(new Date());
 
-// دریافت وظایف ذخیره‌شده
-let tasks = [];
+// ارتباط با API
+async function apiRequest(url, options = {}) {
+    const response = await fetch(url, {
+        ...options,
+        headers: {
+            "Content-Type": "application/json",
+            ...options.headers
+        }
+    });
 
-try {
-    tasks = JSON.parse(localStorage.getItem("tasks")) || [];
+    const data = await response.json();
 
-    if (!Array.isArray(tasks)) {
-        tasks = [];
+    if (!response.ok) {
+        throw new Error(data.message || "خطا در ارتباط با سرور");
     }
-} catch {
-    tasks = [];
+
+    return data;
 }
 
-// سازگاری با وظایف قبلی
-tasks = tasks.map(task => ({
-    ...task,
-    date: task.date || today,
-    id: task.id || Date.now() + Math.random()
-}));
+// دریافت وظایف از دیتابیس
+async function loadTasks() {
+    try {
+        isLoading = true;
 
-function saveTasks() {
-    localStorage.setItem("tasks", JSON.stringify(tasks));
+        taskList.innerHTML =
+            '<div class="empty-state">در حال دریافت وظایف...</div>';
+
+        const data = await apiRequest(API_URL);
+
+        tasks = data.tasks.map(normalizeTask);
+
+        isLoading = false;
+        renderTasks();
+
+    } catch (error) {
+        isLoading = false;
+
+        console.error("Load tasks error:", error);
+
+        taskList.innerHTML =
+            '<div class="empty-state">دریافت وظایف ناموفق بود. اتصال اینترنت را بررسی کن.</div>';
+    }
 }
 
 // فیلتر وظایف
@@ -121,10 +161,24 @@ function renderTasks() {
         checkbox.checked = task.completed;
         checkbox.setAttribute("aria-label", "تغییر وضعیت وظیفه");
 
-        checkbox.addEventListener("change", () => {
-            task.completed = checkbox.checked;
-            saveTasks();
-            renderTasks();
+        // تغییر وضعیت در دیتابیس
+        checkbox.addEventListener("change", async () => {
+
+            checkbox.disabled = true;
+
+            try {
+                await apiRequest(
+                    `${API_URL}/${task.id}/complete`,
+                    { method: "PATCH" }
+                );
+
+                await loadTasks();
+
+            } catch (error) {
+                alert(error.message);
+                checkbox.checked = task.completed;
+                checkbox.disabled = false;
+            }
         });
 
         const info = document.createElement("div");
@@ -149,7 +203,6 @@ function renderTasks() {
         priority.textContent =
             priorityNames[task.priority] || "اولویت متوسط";
 
-        // تاریخ از نمایش کارت وظیفه حذف شده است
         info.append(title, priority);
 
         const deleteButton = document.createElement("button");
@@ -158,22 +211,37 @@ function renderTasks() {
         deleteButton.textContent = "×";
         deleteButton.setAttribute("aria-label", "حذف وظیفه");
 
-        deleteButton.addEventListener("click", () => {
-            tasks = tasks.filter(item => item.id !== task.id);
-            saveTasks();
-            renderTasks();
+        // حذف از دیتابیس
+        deleteButton.addEventListener("click", async () => {
+
+            if (!confirm("آیا از حذف این وظیفه مطمئنی؟")) {
+                return;
+            }
+
+            deleteButton.disabled = true;
+
+            try {
+                await apiRequest(
+                    `${API_URL}/${task.id}`,
+                    { method: "DELETE" }
+                );
+
+                await loadTasks();
+
+            } catch (error) {
+                alert(error.message);
+                deleteButton.disabled = false;
+            }
         });
 
         item.append(checkbox, info, deleteButton);
-
         taskList.appendChild(item);
-
     });
 
     updateStats();
 }
 
-// به‌روزرسانی آمار
+// آمار داشبورد
 function updateStats() {
 
     const total = tasks.length;
@@ -220,40 +288,48 @@ function updateStats() {
                 : "شروع کن!";
 }
 
-// افزودن وظیفه بدون انتخاب تاریخ
-taskForm.addEventListener("submit", event => {
+// افزودن وظیفه به دیتابیس
+taskForm.addEventListener("submit", async event => {
 
     event.preventDefault();
 
     const title = taskInput.value.trim();
+    const priority = taskPriority.value;
 
-    if (!title) return;
+    if (!title || isLoading) return;
 
-    tasks.unshift({
+    const submitButton = taskForm.querySelector(
+        'button[type="submit"]'
+    );
 
-        id: Date.now(),
+    if (submitButton) {
+        submitButton.disabled = true;
+    }
 
-        title: title,
+    try {
+        await apiRequest(API_URL, {
+            method: "POST",
+            body: JSON.stringify({
+                title,
+                priority
+            })
+        });
 
-        // تاریخ به‌صورت خودکار امروز ثبت می‌شود
-        date: getToday(),
+        taskInput.value = "";
+        taskPriority.value = "medium";
 
-        priority: taskPriority.value,
+        dateFilter.value = "all";
+        statusFilter.value = "all";
 
-        completed: false
+        await loadTasks();
 
-    });
-
-    saveTasks();
-
-    taskInput.value = "";
-    taskPriority.value = "medium";
-
-    dateFilter.value = "all";
-    statusFilter.value = "all";
-
-    renderTasks();
-
+    } catch (error) {
+        alert(error.message);
+    } finally {
+        if (submitButton) {
+            submitButton.disabled = false;
+        }
+    }
 });
 
 // فیلترها
@@ -266,13 +342,10 @@ document.getElementById("menuToggle").addEventListener("click", () => {
 });
 
 document.querySelectorAll(".side-link").forEach(link => {
-
     link.addEventListener("click", () => {
         document.getElementById("sidebar").classList.remove("open");
     });
-
 });
 
-// اجرای اولیه
-saveTasks();
-renderTasks();
+// شروع برنامه
+loadTasks();
