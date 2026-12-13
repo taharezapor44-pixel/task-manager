@@ -1,4 +1,6 @@
 
+"use strict";
+
 require("dotenv").config();
 
 const express = require("express");
@@ -16,10 +18,29 @@ const app = express();
 
 app.set("trust proxy", 1);
 
+// =====================================
+// بررسی تنظیمات ضروری
+// =====================================
+
+if (!process.env.SESSION_SECRET) {
+    throw new Error("SESSION_SECRET تنظیم نشده است.");
+}
+
+if (!process.env.DASHBOARD_PASSWORD) {
+    throw new Error("DASHBOARD_PASSWORD تنظیم نشده است.");
+}
+
+// =====================================
+// تنظیمات اولیه Express
+// =====================================
+
 app.use(express.json({ limit: "10kb" }));
 app.use(express.urlencoded({ extended: false }));
 
+// =====================================
 // محدودیت تلاش ورود
+// =====================================
+
 const loginLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     limit: 5,
@@ -31,7 +52,10 @@ const loginLimiter = rateLimit({
     }
 });
 
+// =====================================
 // مدیریت نشست‌ها
+// =====================================
+
 app.use(session({
     store: new PgSession({
         pool,
@@ -50,7 +74,10 @@ app.use(session({
     }
 }));
 
+// =====================================
 // احراز هویت
+// =====================================
+
 function requireAuth(req, res, next) {
     if (req.session?.authenticated === true) {
         return next();
@@ -66,7 +93,10 @@ function requireAuth(req, res, next) {
     return res.redirect("/login.html");
 }
 
+// =====================================
 // تنظیمات CSRF
+// =====================================
+
 const {
     generateToken,
     csrfSynchronisedProtection,
@@ -84,7 +114,10 @@ app.get("/api/csrf-token", (req, res) => {
     });
 });
 
+// =====================================
 // صفحه ورود
+// =====================================
+
 app.get("/login.html", (req, res) => {
     if (req.session?.authenticated) {
         return res.redirect("/dashboard.html");
@@ -95,17 +128,19 @@ app.get("/login.html", (req, res) => {
     );
 });
 
+// =====================================
 // ورود مالک
+// =====================================
+
 app.post(
     "/api/login",
     loginLimiter,
     csrfSynchronisedProtection,
     (req, res) => {
-        const password = req.body.password;
+        const password = req.body?.password;
 
         if (
             typeof password !== "string" ||
-            !process.env.DASHBOARD_PASSWORD ||
             password !== process.env.DASHBOARD_PASSWORD
         ) {
             return res.status(401).json({
@@ -145,7 +180,10 @@ app.post(
     }
 );
 
+// =====================================
 // خروج از حساب
+// =====================================
+
 app.post(
     "/api/logout",
     requireAuth,
@@ -175,7 +213,10 @@ app.post(
     }
 );
 
+// =====================================
 // بررسی وضعیت ورود
+// =====================================
+
 app.get("/api/auth/status", (req, res) => {
     res.set("Cache-Control", "no-store");
 
@@ -184,14 +225,16 @@ app.get("/api/auth/status", (req, res) => {
     });
 });
 
-// محافظت از داشبورد
+// =====================================
+// صفحات محافظت‌شده
+// =====================================
+
 app.get("/dashboard.html", requireAuth, (req, res) => {
     res.sendFile(
         path.join(__dirname, "website", "dashboard.html")
     );
 });
 
-// محافظت از برنامه هفتگی
 app.get("/weekly.html", requireAuth, (req, res) => {
     res.sendFile(
         path.join(__dirname, "website", "weekly.html")
@@ -216,7 +259,10 @@ app.use((req, res, next) => {
     next();
 });
 
-// محافظت از API وظایف
+// =====================================
+// API وظایف
+// =====================================
+
 app.use(
     "/api/tasks",
     requireAuth,
@@ -224,7 +270,10 @@ app.use(
     taskRoutes
 );
 
+// =====================================
 // سلامت سرور
+// =====================================
+
 app.get("/api/health", async (req, res) => {
     try {
         const result = await pool.query(
@@ -241,17 +290,24 @@ app.get("/api/health", async (req, res) => {
         console.error("Health check error:", error);
 
         res.status(500).json({
-            success: false
+            success: false,
+            message: "اتصال به دیتابیس برقرار نیست."
         });
     }
 });
 
+// =====================================
 // فایل‌های عمومی سایت
+// =====================================
+
 app.use(express.static(
     path.join(__dirname, "website")
 ));
 
+// =====================================
 // مسیرهای ناموجود
+// =====================================
+
 app.use((req, res) => {
     res.status(404).json({
         success: false,
@@ -259,8 +315,15 @@ app.use((req, res) => {
     });
 });
 
+// =====================================
 // مدیریت خطاها
+// =====================================
+
 app.use((error, req, res, next) => {
+    if (res.headersSent) {
+        return next(error);
+    }
+
     if (error === invalidCsrfTokenError) {
         return res.status(403).json({
             success: false,
@@ -276,52 +339,103 @@ app.use((error, req, res, next) => {
     });
 });
 
-// شروع سرور
+// =====================================
+// راه‌اندازی سرور
+// =====================================
+
 const PORT = process.env.PORT || 3000;
 
 let server;
+let isShuttingDown = false;
 
 async function startServer() {
     try {
-        if (
-            !process.env.SESSION_SECRET ||
-            !process.env.DASHBOARD_PASSWORD
-        ) {
-            throw new Error("تنظیمات ورود ناقص است.");
-        }
+        console.log("در حال آماده‌سازی دیتابیس...");
 
         await initDatabase();
+
+        console.log("دیتابیس آماده است.");
 
         server = app.listen(PORT, "0.0.0.0", () => {
             console.log(`Server running on port ${PORT}`);
         });
 
+        server.on("error", (error) => {
+            console.error("HTTP server error:", error);
+        });
+
+        console.log("در حال راه‌اندازی ربات...");
+
         await startBot();
+
+        console.log("سرور و ربات با موفقیت راه‌اندازی شدند.");
 
     } catch (error) {
         console.error("Server startup failed:", error);
-        process.exit(1);
+
+        await shutdown("STARTUP_ERROR");
+
+        process.exitCode = 1;
     }
 }
 
+// =====================================
 // خاموش کردن صحیح سرور
+// =====================================
+
 async function shutdown(signal) {
+    if (isShuttingDown) return;
+
+    isShuttingDown = true;
+
     console.log(`Received ${signal}. Shutting down...`);
 
-    stopBot(signal);
+    try {
+        stopBot(signal);
+    } catch (error) {
+        console.error("Bot shutdown error:", error);
+    }
 
     if (server) {
-        server.close(async () => {
-            await pool.end();
-            process.exit(0);
+        await new Promise((resolve) => {
+            server.close((error) => {
+                if (error) {
+                    console.error("HTTP shutdown error:", error);
+                }
+
+                resolve();
+            });
         });
-    } else {
+    }
+
+    try {
         await pool.end();
+        console.log("Database connections closed.");
+    } catch (error) {
+        console.error("Database shutdown error:", error);
+    }
+
+    if (signal === "STARTUP_ERROR") {
+        process.exitCode = 1;
+    } else {
         process.exit(0);
     }
 }
 
-process.once("SIGINT", () => shutdown("SIGINT"));
-process.once("SIGTERM", () => shutdown("SIGTERM"));
+// =====================================
+// دریافت سیگنال خاموش شدن
+// =====================================
+
+process.once("SIGINT", () => {
+    shutdown("SIGINT");
+});
+
+process.once("SIGTERM", () => {
+    shutdown("SIGTERM");
+});
+
+// =====================================
+// اجرای برنامه
+// =====================================
 
 startServer();

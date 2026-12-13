@@ -1,4 +1,6 @@
 
+"use strict";
+
 const { Telegraf, Markup } = require("telegraf");
 const { pool } = require("../../database/db");
 
@@ -11,9 +13,53 @@ if (!process.env.OWNER_TELEGRAM_ID) {
 }
 
 const bot = new Telegraf(process.env.BOT_TOKEN);
-
-// وضعیت مکالمه کاربر
 const userStates = new Map();
+
+const OWNER_TELEGRAM_ID = String(process.env.OWNER_TELEGRAM_ID);
+
+// =====================================
+// اعتبارسنجی
+// =====================================
+
+function isValidDate(value) {
+    if (
+        typeof value !== "string" ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(value)
+    ) {
+        return false;
+    }
+
+    const date = new Date(`${value}T00:00:00Z`);
+
+    return !Number.isNaN(date.getTime()) &&
+        date.toISOString().slice(0, 10) === value;
+}
+
+function isValidTime(value) {
+    return typeof value === "string" &&
+        /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+}
+
+function formatDate(date) {
+    if (!date) return "بدون تاریخ";
+
+    return new Intl.DateTimeFormat("fa-IR-u-ca-persian", {
+        timeZone: "UTC",
+        day: "numeric",
+        month: "long",
+        year: "numeric"
+    }).format(new Date(`${date}T12:00:00Z`));
+}
+
+function formatPriority(priority) {
+    const priorities = {
+        low: "🟢 کم",
+        medium: "🟡 متوسط",
+        high: "🔴 زیاد"
+    };
+
+    return priorities[priority] || "متوسط";
+}
 
 // =====================================
 // بررسی مالک
@@ -24,13 +70,14 @@ async function getOwner(ctx) {
 
     const telegramId = String(ctx.from.id);
 
-    if (telegramId !== String(process.env.OWNER_TELEGRAM_ID)) {
+    if (telegramId !== OWNER_TELEGRAM_ID) {
         await ctx.reply("شما اجازه استفاده از این ربات را ندارید.");
         return null;
     }
 
     const result = await pool.query(
-        `SELECT id FROM users
+        `SELECT id
+         FROM users
          WHERE telegram_chat_id = $1
          AND is_owner = TRUE`,
         [telegramId]
@@ -71,6 +118,12 @@ function mainMenu() {
     ]);
 }
 
+function cancelKeyboard() {
+    return Markup.inlineKeyboard([
+        [Markup.button.callback("لغو عملیات", "cancel_action")]
+    ]);
+}
+
 async function showMainMenu(ctx, edit = false) {
     const message =
         "سلام! 👋\n\n" +
@@ -82,7 +135,7 @@ async function showMainMenu(ctx, edit = false) {
             await ctx.editMessageText(message, mainMenu());
             return;
         } catch (error) {
-            // اگر پیام قابل ویرایش نبود، پیام جدید ارسال می‌شود.
+            // در صورت امکان‌نداشتن ویرایش، پیام جدید ارسال می‌شود.
         }
     }
 
@@ -90,7 +143,69 @@ async function showMainMenu(ctx, edit = false) {
 }
 
 // =====================================
-// نمایش منوی اصلی با /start
+// ذخیره وظیفه جدید
+// =====================================
+
+async function saveNewTask(ctx, ownerId, state) {
+    const hasReminder = Boolean(
+        state.reminderDate && state.reminderTime
+    );
+
+    if (hasReminder) {
+        if (
+            !state.dueDate ||
+            !isValidDate(state.reminderDate) ||
+            !isValidTime(state.reminderTime) ||
+            state.reminderDate >= state.dueDate
+        ) {
+            return ctx.reply(
+                "اطلاعات یادآوری معتبر نیست. لطفاً عملیات را دوباره شروع کن."
+            );
+        }
+    }
+
+    await pool.query(`
+        INSERT INTO tasks (
+            user_id,
+            title,
+            priority,
+            due_at,
+            reminder_at,
+            reminder_sent
+        )
+        VALUES (
+            $1,
+            $2,
+            $3,
+            $4::date,
+            CASE
+                WHEN $5::date IS NULL THEN NULL
+                ELSE (
+                    ($5::date + $6::time)
+                    AT TIME ZONE 'Asia/Tehran'
+                )
+            END,
+            FALSE
+        )
+    `, [
+        ownerId,
+        state.title,
+        state.priority || "medium",
+        state.dueDate || null,
+        hasReminder ? state.reminderDate : null,
+        hasReminder ? state.reminderTime : null
+    ]);
+
+    userStates.delete(ctx.from.id);
+
+    await ctx.reply(
+        "✅ وظیفه با موفقیت ثبت شد.",
+        mainMenu()
+    );
+}
+
+// =====================================
+// شروع ربات
 // =====================================
 
 bot.start(async (ctx) => {
@@ -132,36 +247,49 @@ bot.action("main_menu", async (ctx) => {
 // =====================================
 
 bot.action("cancel_action", async (ctx) => {
-    userStates.delete(ctx.from.id);
+    try {
+        const ownerId = await getOwner(ctx);
+        if (!ownerId) return;
 
-    await ctx.answerCbQuery("عملیات لغو شد.");
+        userStates.delete(ctx.from.id);
 
-    await showMainMenu(ctx, true);
+        await ctx.answerCbQuery("عملیات لغو شد.");
+        await showMainMenu(ctx, true);
+
+    } catch (error) {
+        console.error("Cancel action error:", error);
+    }
 });
 
 // =====================================
-// افزودن وظیفه
+// شروع افزودن وظیفه
 // =====================================
+
+async function startAddTask(ctx, edit = false) {
+    userStates.set(ctx.from.id, {
+        action: "add",
+        step: "title"
+    });
+
+    const message =
+        "➕ افزودن وظیفه\n\n" +
+        "عنوان وظیفه جدید رو ارسال کن.\n\n" +
+        "حداکثر ۱۰۰ کاراکتر.";
+
+    if (edit) {
+        await ctx.editMessageText(message, cancelKeyboard());
+    } else {
+        await ctx.reply(message, cancelKeyboard());
+    }
+}
 
 bot.action("add_task", async (ctx) => {
     try {
         const ownerId = await getOwner(ctx);
         if (!ownerId) return;
 
-        userStates.set(ctx.from.id, {
-            action: "add"
-        });
-
         await ctx.answerCbQuery();
-
-        await ctx.editMessageText(
-            "➕ افزودن وظیفه\n\n" +
-            "عنوان وظیفه جدید رو ارسال کن.\n\n" +
-            "حداکثر ۱۰۰ کاراکتر.",
-            Markup.inlineKeyboard([
-                [Markup.button.callback("لغو", "cancel_action")]
-            ])
-        );
+        await startAddTask(ctx, true);
 
     } catch (error) {
         console.error("Add menu error:", error);
@@ -169,12 +297,122 @@ bot.action("add_task", async (ctx) => {
 });
 
 // =====================================
-// نمایش همه وظایف
+// انتخاب اولویت
+// =====================================
+
+bot.action(/^priority_(low|medium|high)$/, async (ctx) => {
+    try {
+        const ownerId = await getOwner(ctx);
+        if (!ownerId) return;
+
+        const state = userStates.get(ctx.from.id);
+
+        if (!state || state.action !== "add" || state.step !== "priority") {
+            await ctx.answerCbQuery("این عملیات منقضی شده است.");
+            return;
+        }
+
+        state.priority = ctx.match[1];
+
+        if (!state.dueDate) {
+            await ctx.answerCbQuery();
+            await saveNewTask(ctx, ownerId, state);
+            return;
+        }
+
+        state.step = "reminderChoice";
+
+        await ctx.answerCbQuery();
+
+        await ctx.editMessageText(
+            "اولویت انتخاب شد.\n\n" +
+            "آیا می‌خواهی برای این وظیفه یادآوری تنظیم کنی؟",
+            Markup.inlineKeyboard([
+                [
+                    Markup.button.callback(
+                        "بله، تنظیم یادآوری",
+                        "reminder_yes"
+                    )
+                ],
+                [
+                    Markup.button.callback("خیر", "reminder_no")
+                ],
+                [
+                    Markup.button.callback("لغو", "cancel_action")
+                ]
+            ])
+        );
+
+    } catch (error) {
+        console.error("Priority error:", error);
+    }
+});
+
+// =====================================
+// انتخاب یادآوری
+// =====================================
+
+bot.action("reminder_yes", async (ctx) => {
+    try {
+        const ownerId = await getOwner(ctx);
+        if (!ownerId) return;
+
+        const state = userStates.get(ctx.from.id);
+
+        if (!state || state.action !== "add" || state.step !== "reminderChoice") {
+            await ctx.answerCbQuery("این عملیات منقضی شده است.");
+            return;
+        }
+
+        state.step = "reminderDate";
+
+        await ctx.answerCbQuery();
+
+        await ctx.editMessageText(
+            "📅 تاریخ یادآوری رو وارد کن.\n\n" +
+            "فرمت: YYYY-MM-DD\n" +
+            "مثال: 2026-12-20\n\n" +
+            "تاریخ یادآوری باید قبل از تاریخ انجام وظیفه باشد.",
+            cancelKeyboard()
+        );
+
+    } catch (error) {
+        console.error("Reminder yes error:", error);
+    }
+});
+
+bot.action("reminder_no", async (ctx) => {
+    try {
+        const ownerId = await getOwner(ctx);
+        if (!ownerId) return;
+
+        const state = userStates.get(ctx.from.id);
+
+        if (!state || state.action !== "add" || state.step !== "reminderChoice") {
+            await ctx.answerCbQuery("این عملیات منقضی شده است.");
+            return;
+        }
+
+        await ctx.answerCbQuery();
+        await saveNewTask(ctx, ownerId, state);
+
+    } catch (error) {
+        console.error("Reminder no error:", error);
+    }
+});
+
+// =====================================
+// نمایش وظایف
 // =====================================
 
 async function showTasks(ctx, ownerId, completed = null) {
     let query = `
-        SELECT id, title, completed, priority, due_at
+        SELECT
+            id,
+            title,
+            completed,
+            priority,
+            to_char(due_at, 'YYYY-MM-DD') AS due_date
         FROM tasks
         WHERE user_id = $1
     `;
@@ -204,7 +442,7 @@ async function showTasks(ctx, ownerId, completed = null) {
 
         return [
             Markup.button.callback(
-                `${status} ${task.title.slice(0, 35)} (#${task.id})`,
+                `${status} ${task.title.slice(0, 30)} (#${task.id})`,
                 `task_info_${task.id}`
             )
         ];
@@ -220,7 +458,8 @@ async function showTasks(ctx, ownerId, completed = null) {
         return (
             `شناسه: ${task.id}\n` +
             `عنوان: ${task.title}\n` +
-            `وضعیت: ${status}`
+            `وضعیت: ${status}\n` +
+            `تاریخ انجام: ${formatDate(task.due_date)}`
         );
     }).join("\n\n");
 
@@ -236,7 +475,6 @@ bot.action("list_tasks", async (ctx) => {
         if (!ownerId) return;
 
         await ctx.answerCbQuery();
-
         await showTasks(ctx, ownerId);
 
     } catch (error) {
@@ -246,7 +484,7 @@ bot.action("list_tasks", async (ctx) => {
 });
 
 // =====================================
-// نمایش وظایف انجام‌شده
+// وظایف انجام‌شده
 // =====================================
 
 bot.action("completed_tasks", async (ctx) => {
@@ -255,7 +493,6 @@ bot.action("completed_tasks", async (ctx) => {
         if (!ownerId) return;
 
         await ctx.answerCbQuery();
-
         await showTasks(ctx, ownerId, true);
 
     } catch (error) {
@@ -264,7 +501,7 @@ bot.action("completed_tasks", async (ctx) => {
 });
 
 // =====================================
-// انتخاب یک وظیفه
+// جزئیات وظیفه
 // =====================================
 
 bot.action(/^task_info_(\d+)$/, async (ctx) => {
@@ -275,7 +512,20 @@ bot.action(/^task_info_(\d+)$/, async (ctx) => {
         const taskId = Number(ctx.match[1]);
 
         const result = await pool.query(
-            `SELECT id, title, completed, priority, due_at
+            `SELECT
+                id,
+                title,
+                completed,
+                priority,
+                to_char(due_at, 'YYYY-MM-DD') AS due_date,
+                to_char(
+                    reminder_at AT TIME ZONE 'Asia/Tehran',
+                    'YYYY-MM-DD'
+                ) AS reminder_date,
+                to_char(
+                    reminder_at AT TIME ZONE 'Asia/Tehran',
+                    'HH24:MI'
+                ) AS reminder_time
              FROM tasks
              WHERE id = $1 AND user_id = $2`,
             [taskId, ownerId]
@@ -288,12 +538,18 @@ bot.action(/^task_info_(\d+)$/, async (ctx) => {
 
         const task = result.rows[0];
 
+        const reminderText = task.reminder_date
+            ? `${formatDate(task.reminder_date)} - ${task.reminder_time}`
+            : "تنظیم نشده";
+
         const message =
             `📌 جزئیات وظیفه\n\n` +
             `شناسه: ${task.id}\n` +
             `عنوان: ${task.title}\n` +
             `وضعیت: ${task.completed ? "انجام شده" : "در انتظار"}\n` +
-            `اولویت: ${task.priority}`;
+            `اولویت: ${formatPriority(task.priority)}\n` +
+            `📅 تاریخ انجام: ${formatDate(task.due_date)}\n` +
+            `⏰ یادآوری: ${reminderText}`;
 
         await ctx.answerCbQuery();
 
@@ -302,13 +558,21 @@ bot.action(/^task_info_(\d+)$/, async (ctx) => {
             Markup.inlineKeyboard([
                 [
                     Markup.button.callback(
-                        task.completed ? "بازگرداندن به در انتظار" : "علامت‌گذاری انجام‌شده",
+                        task.completed
+                            ? "بازگرداندن به در انتظار"
+                            : "علامت‌گذاری انجام‌شده",
                         `toggle_${task.id}`
                     )
                 ],
                 [
-                    Markup.button.callback("✏️ ویرایش عنوان", `edit_${task.id}`),
-                    Markup.button.callback("🗑 حذف", `delete_${task.id}`)
+                    Markup.button.callback(
+                        "✏️ ویرایش عنوان",
+                        `edit_${task.id}`
+                    ),
+                    Markup.button.callback(
+                        "🗑 حذف",
+                        `delete_${task.id}`
+                    )
                 ],
                 [
                     Markup.button.callback("بازگشت به منو", "main_menu")
@@ -346,7 +610,6 @@ bot.action(/^toggle_(\d+)$/, async (ctx) => {
         }
 
         await ctx.answerCbQuery("وضعیت وظیفه تغییر کرد.");
-
         await showTasks(ctx, ownerId);
 
     } catch (error) {
@@ -355,7 +618,7 @@ bot.action(/^toggle_(\d+)$/, async (ctx) => {
 });
 
 // =====================================
-// ویرایش وظیفه
+// منوی ویرایش
 // =====================================
 
 bot.action("edit_task", async (ctx) => {
@@ -364,7 +627,6 @@ bot.action("edit_task", async (ctx) => {
         if (!ownerId) return;
 
         await ctx.answerCbQuery();
-
         await showTasks(ctx, ownerId);
 
     } catch (error) {
@@ -380,7 +642,8 @@ bot.action(/^edit_(\d+)$/, async (ctx) => {
         const taskId = Number(ctx.match[1]);
 
         const result = await pool.query(
-            `SELECT id FROM tasks
+            `SELECT id
+             FROM tasks
              WHERE id = $1 AND user_id = $2`,
             [taskId, ownerId]
         );
@@ -400,9 +663,7 @@ bot.action(/^edit_(\d+)$/, async (ctx) => {
         await ctx.editMessageText(
             "✏️ ویرایش وظیفه\n\n" +
             "عنوان جدید وظیفه رو ارسال کن:",
-            Markup.inlineKeyboard([
-                [Markup.button.callback("لغو", "cancel_action")]
-            ])
+            cancelKeyboard()
         );
 
     } catch (error) {
@@ -420,7 +681,6 @@ bot.action("delete_task", async (ctx) => {
         if (!ownerId) return;
 
         await ctx.answerCbQuery();
-
         await showTasks(ctx, ownerId);
 
     } catch (error) {
@@ -436,7 +696,8 @@ bot.action(/^delete_(\d+)$/, async (ctx) => {
         const taskId = Number(ctx.match[1]);
 
         const result = await pool.query(
-            `SELECT id, title FROM tasks
+            `SELECT id, title
+             FROM tasks
              WHERE id = $1 AND user_id = $2`,
             [taskId, ownerId]
         );
@@ -452,7 +713,10 @@ bot.action(/^delete_(\d+)$/, async (ctx) => {
             `آیا از حذف این وظیفه مطمئنی؟\n\n${result.rows[0].title}`,
             Markup.inlineKeyboard([
                 [
-                    Markup.button.callback("بله، حذف شود", `confirm_delete_${taskId}`)
+                    Markup.button.callback(
+                        "بله، حذف شود",
+                        `confirm_delete_${taskId}`
+                    )
                 ],
                 [
                     Markup.button.callback("لغو", "main_menu")
@@ -500,11 +764,19 @@ bot.action("weekly_tasks", async (ctx) => {
         if (!ownerId) return;
 
         const result = await pool.query(
-            `SELECT id, title, due_at, completed
+            `SELECT
+                id,
+                title,
+                to_char(due_at, 'YYYY-MM-DD') AS due_date,
+                completed
              FROM tasks
              WHERE user_id = $1
-             AND due_at >= CURRENT_DATE
-             AND due_at < CURRENT_DATE + INTERVAL '7 days'
+             AND due_at >= (
+                (NOW() AT TIME ZONE 'Asia/Tehran')::date
+             )
+             AND due_at < (
+                (NOW() AT TIME ZONE 'Asia/Tehran')::date + 7
+             )
              ORDER BY due_at ASC`,
             [ownerId]
         );
@@ -521,11 +793,9 @@ bot.action("weekly_tasks", async (ctx) => {
         }
 
         const message = result.rows.map(task => {
-            const date = new Date(task.due_at).toLocaleDateString("fa-IR");
-
             return (
                 `${task.completed ? "✅" : "⏳"} ${task.title}\n` +
-                `تاریخ: ${date}`
+                `📅 تاریخ: ${formatDate(task.due_date)}`
             );
         }).join("\n\n");
 
@@ -585,29 +855,45 @@ bot.action("task_stats", async (ctx) => {
 // =====================================
 
 bot.action("help", async (ctx) => {
-    await ctx.answerCbQuery();
+    try {
+        const ownerId = await getOwner(ctx);
+        if (!ownerId) return;
 
-    await ctx.editMessageText(
-        "ℹ️ راهنمای ربات\n\n" +
-        "➕ افزودن وظیفه: ثبت وظیفه جدید\n" +
-        "📋 لیست وظایف: مشاهده وظایف\n" +
-        "✏️ ویرایش: تغییر عنوان وظیفه\n" +
-        "✅ انجام‌شده‌ها: مشاهده وظایف تکمیل‌شده\n" +
-        "🗑 حذف: حذف وظیفه با تأیید\n" +
-        "📅 برنامه هفتگی: مشاهده وظایف دارای تاریخ سررسید\n" +
-        "📊 آمار: مشاهده گزارش وظایف\n\n" +
-        "برای بازگشت از دکمه زیر استفاده کن.",
-        Markup.inlineKeyboard([
-            [Markup.button.callback("بازگشت به منو", "main_menu")]
-        ])
-    );
+        await ctx.answerCbQuery();
+
+        await ctx.editMessageText(
+            "ℹ️ راهنمای ربات\n\n" +
+            "➕ افزودن وظیفه: ثبت وظیفه جدید\n" +
+            "📋 لیست وظایف: مشاهده وظایف\n" +
+            "✏️ ویرایش: تغییر عنوان وظیفه\n" +
+            "✅ انجام‌شده‌ها: مشاهده وظایف تکمیل‌شده\n" +
+            "🗑 حذف: حذف وظیفه با تأیید\n" +
+            "📅 برنامه هفتگی: مشاهده وظایف دارای تاریخ سررسید\n" +
+            "📊 آمار: مشاهده گزارش وظایف\n\n" +
+            "تاریخ‌ها با فرمت میلادی YYYY-MM-DD وارد می‌شوند.\n" +
+            "یادآوری‌ها بر اساس ساعت تهران تنظیم می‌شوند.",
+            Markup.inlineKeyboard([
+                [Markup.button.callback("بازگشت به منو", "main_menu")]
+            ])
+        );
+
+    } catch (error) {
+        console.error("Help error:", error);
+    }
 });
 
 // =====================================
-// دریافت پیام متنی برای افزودن و ویرایش
+// پردازش پیام‌های متنی
 // =====================================
 
-bot.on("text", async (ctx) => {
+bot.on("text", async (ctx, next) => {
+    const text = ctx.message.text.trim();
+
+    // دستورها باید به هندلر مخصوص خودشان برسند.
+    if (text.startsWith("/")) {
+        return next();
+    }
+
     try {
         const ownerId = await getOwner(ctx);
         if (!ownerId) return;
@@ -616,39 +902,117 @@ bot.on("text", async (ctx) => {
 
         if (!state) return;
 
-        const title = ctx.message.text.trim();
+        // مرحله اول: عنوان وظیفه
+        if (state.action === "add" && state.step === "title") {
+            if (!text) {
+                return ctx.reply("عنوان نمی‌تواند خالی باشد.");
+            }
 
-        if (title.startsWith("/")) return;
+            if (text.length > 100) {
+                return ctx.reply("عنوان نباید بیشتر از ۱۰۰ کاراکتر باشد.");
+            }
 
-        if (!title) {
-            return ctx.reply("عنوان نمی‌تواند خالی باشد.");
+            state.title = text;
+            state.step = "dueDate";
+
+            return ctx.reply(
+                "📅 تاریخ انجام وظیفه رو وارد کن.\n\n" +
+                "فرمت: YYYY-MM-DD\n" +
+                "مثال: 2026-12-20\n\n" +
+                "اگر وظیفه تاریخ مشخصی ندارد، بنویس: بدون تاریخ",
+                cancelKeyboard()
+            );
         }
 
-        if (title.length > 100) {
-            return ctx.reply("عنوان نباید بیشتر از ۱۰۰ کاراکتر باشد.");
+        // مرحله دوم: تاریخ انجام
+        if (state.action === "add" && state.step === "dueDate") {
+            if (text === "بدون تاریخ") {
+                state.dueDate = null;
+            } else {
+                if (!isValidDate(text)) {
+                    return ctx.reply(
+                        "❌ تاریخ معتبر نیست.\n" +
+                        "لطفاً با فرمت YYYY-MM-DD وارد کن."
+                    );
+                }
+
+                state.dueDate = text;
+            }
+
+            state.step = "priority";
+
+            return ctx.reply(
+                "🎯 اولویت وظیفه رو انتخاب کن:",
+                Markup.inlineKeyboard([
+                    [
+                        Markup.button.callback("🟢 کم", "priority_low"),
+                        Markup.button.callback("🟡 متوسط", "priority_medium"),
+                        Markup.button.callback("🔴 زیاد", "priority_high")
+                    ],
+                    [
+                        Markup.button.callback("لغو", "cancel_action")
+                    ]
+                ])
+            );
         }
 
-        if (state.action === "add") {
-            await pool.query(
-                `INSERT INTO tasks (user_id, title)
-                 VALUES ($1, $2)`,
-                [ownerId, title]
+        // مرحله سوم: تاریخ یادآوری
+        if (state.action === "add" && state.step === "reminderDate") {
+            if (!isValidDate(text)) {
+                return ctx.reply(
+                    "❌ تاریخ معتبر نیست.\n" +
+                    "لطفاً با فرمت YYYY-MM-DD وارد کن."
+                );
+            }
+
+            if (text >= state.dueDate) {
+                return ctx.reply(
+                    "❌ تاریخ یادآوری باید قبل از تاریخ انجام وظیفه باشد.\n" +
+                    "یک تاریخ زودتر وارد کن."
+                );
+            }
+
+            state.reminderDate = text;
+            state.step = "reminderTime";
+
+            return ctx.reply(
+                "🕒 ساعت یادآوری رو وارد کن.\n\n" +
+                "فرمت ۲۴ ساعته: HH:MM\n" +
+                "مثال: 08:30 یا 17:45",
+                cancelKeyboard()
             );
+        }
 
-            userStates.delete(ctx.from.id);
+        // مرحله چهارم: ساعت یادآوری
+        if (state.action === "add" && state.step === "reminderTime") {
+            if (!isValidTime(text)) {
+                return ctx.reply(
+                    "❌ ساعت معتبر نیست.\n" +
+                    "مثلاً 08:30 یا 17:45 وارد کن."
+                );
+            }
 
-            await ctx.reply(
-                "✅ وظیفه با موفقیت ثبت شد.",
-                mainMenu()
-            );
+            state.reminderTime = text;
 
-        } else if (state.action === "edit") {
+            return saveNewTask(ctx, ownerId, state);
+        }
+
+        // ویرایش عنوان
+        if (state.action === "edit") {
+            if (!text) {
+                return ctx.reply("عنوان نمی‌تواند خالی باشد.");
+            }
+
+            if (text.length > 100) {
+                return ctx.reply("عنوان نباید بیشتر از ۱۰۰ کاراکتر باشد.");
+            }
+
             const result = await pool.query(
                 `UPDATE tasks
                  SET title = $1
                  WHERE id = $2 AND user_id = $3
                  RETURNING id`,
-                [title, state.taskId, ownerId]
+                [text, state.taskId, ownerId]
             );
 
             userStates.delete(ctx.from.id);
@@ -657,7 +1021,7 @@ bot.on("text", async (ctx) => {
                 return ctx.reply("وظیفه پیدا نشد.", mainMenu());
             }
 
-            await ctx.reply(
+            return ctx.reply(
                 "✅ عنوان وظیفه با موفقیت ویرایش شد.",
                 mainMenu()
             );
@@ -678,7 +1042,7 @@ bot.command("myid", async (ctx) => {
 });
 
 // =====================================
-// دستورهای قدیمی
+// دستور افزودن وظیفه
 // =====================================
 
 bot.command("add", async (ctx) => {
@@ -686,27 +1050,46 @@ bot.command("add", async (ctx) => {
         const ownerId = await getOwner(ctx);
         if (!ownerId) return;
 
-        const title = ctx.message.text
-            .replace(/^\/add(@\w+)?\s*/i, "")
-            .trim();
-
-        if (!title || title.length > 100) {
-            return ctx.reply("عنوان معتبر وارد کن.");
-        }
-
-        await pool.query(
-            `INSERT INTO tasks (user_id, title)
-             VALUES ($1, $2)`,
-            [ownerId, title]
-        );
-
-        await ctx.reply("✅ وظیفه ثبت شد.");
+        await startAddTask(ctx);
 
     } catch (error) {
-        console.error(error);
-        await ctx.reply("خطا در ثبت وظیفه.");
+        console.error("Add command error:", error);
+        await ctx.reply("خطا در شروع افزودن وظیفه.");
     }
 });
+
+// =====================================
+// دستور نمایش وظایف
+// =====================================
+
+async function showTasksAsMessage(ctx, ownerId) {
+    const result = await pool.query(
+        `SELECT
+            id,
+            title,
+            completed,
+            to_char(due_at, 'YYYY-MM-DD') AS due_date
+         FROM tasks
+         WHERE user_id = $1
+         ORDER BY created_at DESC
+         LIMIT 50`,
+        [ownerId]
+    );
+
+    if (result.rows.length === 0) {
+        return ctx.reply("هنوز وظیفه‌ای ثبت نکرده‌ای.");
+    }
+
+    const message = result.rows.map(task => {
+        return (
+            `${task.id}. ${task.title}\n` +
+            `وضعیت: ${task.completed ? "انجام‌شده" : "در انتظار"}\n` +
+            `تاریخ انجام: ${formatDate(task.due_date)}`
+        );
+    }).join("\n\n");
+
+    await ctx.reply("📋 فهرست وظایف:\n\n" + message);
+}
 
 bot.command("tasks", async (ctx) => {
     try {
@@ -716,30 +1099,14 @@ bot.command("tasks", async (ctx) => {
         await showTasksAsMessage(ctx, ownerId);
 
     } catch (error) {
-        console.error(error);
+        console.error("Tasks command error:", error);
         await ctx.reply("خطا در دریافت وظایف.");
     }
 });
 
-async function showTasksAsMessage(ctx, ownerId) {
-    const result = await pool.query(
-        `SELECT id, title, completed
-         FROM tasks
-         WHERE user_id = $1
-         ORDER BY created_at DESC`,
-        [ownerId]
-    );
-
-    if (result.rows.length === 0) {
-        return ctx.reply("هنوز وظیفه‌ای ثبت نکرده‌ای.");
-    }
-
-    const message = result.rows.map(task => {
-        return `${task.id}. ${task.title}\nوضعیت: ${task.completed ? "انجام‌شده" : "در انتظار"}`;
-    }).join("\n\n");
-
-    await ctx.reply("📋 فهرست وظایف:\n\n" + message);
-}
+// =====================================
+// دستور تکمیل وظیفه
+// =====================================
 
 bot.command("done", async (ctx) => {
     try {
@@ -767,10 +1134,14 @@ bot.command("done", async (ctx) => {
         );
 
     } catch (error) {
-        console.error(error);
+        console.error("Done command error:", error);
         await ctx.reply("خطا در تکمیل وظیفه.");
     }
 });
+
+// =====================================
+// دستور حذف وظیفه
+// =====================================
 
 bot.command("delete", async (ctx) => {
     try {
@@ -797,10 +1168,134 @@ bot.command("delete", async (ctx) => {
         );
 
     } catch (error) {
-        console.error(error);
+        console.error("Delete command error:", error);
         await ctx.reply("خطا در حذف وظیفه.");
     }
 });
+
+// =====================================
+// سیستم یادآوری خودکار
+// =====================================
+
+let reminderInterval = null;
+let isCheckingReminders = false;
+
+async function sendPendingReminders() {
+    if (isCheckingReminders) return;
+
+    isCheckingReminders = true;
+
+    try {
+        for (let i = 0; i < 10; i++) {
+            const client = await pool.connect();
+
+            try {
+                await client.query("BEGIN");
+
+                const result = await client.query(`
+                    SELECT
+                        t.id,
+                        t.title,
+                        t.reminder_at,
+                        u.telegram_chat_id,
+                        to_char(
+                            t.reminder_at AT TIME ZONE 'Asia/Tehran',
+                            'YYYY-MM-DD'
+                        ) AS reminder_date,
+                        to_char(
+                            t.reminder_at AT TIME ZONE 'Asia/Tehran',
+                            'HH24:MI'
+                        ) AS reminder_time
+                    FROM tasks t
+                    JOIN users u ON u.id = t.user_id
+                    WHERE
+                        t.reminder_at IS NOT NULL
+                        AND t.reminder_at <= NOW()
+                        AND t.reminder_sent = FALSE
+                        AND t.completed = FALSE
+                        AND u.is_owner = TRUE
+                        AND u.telegram_chat_id IS NOT NULL
+                    ORDER BY t.reminder_at ASC
+                    LIMIT 1
+                    FOR UPDATE OF t SKIP LOCKED
+                `);
+
+                if (result.rows.length === 0) {
+                    await client.query("COMMIT");
+                    break;
+                }
+
+                const task = result.rows[0];
+
+                const message =
+                    "⏰ یادآوری وظیفه\n\n" +
+                    `📌 ${task.title}\n\n` +
+                    `📅 تاریخ یادآوری: ${task.reminder_date}\n` +
+                    `🕒 ساعت یادآوری: ${task.reminder_time}\n\n` +
+                    "برای مشاهده وظایفت وارد سایت یا ربات شو.";
+
+                await bot.telegram.sendMessage(
+                    String(task.telegram_chat_id),
+                    message
+                );
+
+                await client.query(
+                    `UPDATE tasks
+                     SET reminder_sent = TRUE
+                     WHERE id = $1`,
+                    [task.id]
+                );
+
+                await client.query("COMMIT");
+
+                console.log(
+                    `Reminder sent successfully for task ${task.id}`
+                );
+
+            } catch (error) {
+                try {
+                    await client.query("ROLLBACK");
+                } catch (rollbackError) {
+                    console.error(
+                        "Reminder rollback error:",
+                        rollbackError
+                    );
+                }
+
+                console.error("Reminder sending error:", error);
+                break;
+
+            } finally {
+                client.release();
+            }
+        }
+
+    } catch (error) {
+        console.error("Reminder scheduler error:", error);
+
+    } finally {
+        isCheckingReminders = false;
+    }
+}
+
+function startReminderScheduler() {
+    if (reminderInterval) return;
+
+    console.log("Reminder scheduler started.");
+
+    sendPendingReminders();
+
+    reminderInterval = setInterval(() => {
+        sendPendingReminders();
+    }, 30 * 1000);
+}
+
+function stopReminderScheduler() {
+    if (reminderInterval) {
+        clearInterval(reminderInterval);
+        reminderInterval = null;
+    }
+}
 
 // =====================================
 // مدیریت خطاها
@@ -820,9 +1315,12 @@ async function startBot() {
     await bot.launch();
 
     console.log("Telegram bot is running.");
+
+    startReminderScheduler();
 }
 
 function stopBot(signal) {
+    stopReminderScheduler();
     bot.stop(signal);
 }
 

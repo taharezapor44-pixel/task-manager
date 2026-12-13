@@ -175,24 +175,79 @@
                             <label for="taskPriority">اولویت</label>
 
                             <select id="taskPriority">
-
                                 <option value="low">کم</option>
-
-                                <option value="medium" selected>
-                                    متوسط
-                                </option>
-
+                                <option value="medium" selected>متوسط</option>
                                 <option value="high">زیاد</option>
-
                             </select>
 
                         </div>
 
-                        <button type="submit" class="add-button">
-                            + افزودن وظیفه
-                        </button>
+                        <div class="form-field">
+
+                            <label for="taskDueDate">تاریخ انجام وظیفه</label>
+
+                            <input
+                                type="date"
+                                id="taskDueDate"
+                            >
+
+                        </div>
 
                     </div>
+
+                    <div class="reminder-section">
+
+                        <label class="reminder-toggle">
+                            <input
+                                type="checkbox"
+                                id="reminderEnabled"
+                            >
+                            <span>برای این وظیفه یادآوری تنظیم کن</span>
+                        </label>
+
+                        <div id="reminderFields" hidden>
+
+                            <div class="form-row">
+
+                                <div class="form-field">
+
+                                    <label for="reminderDate">
+                                        روز یادآوری
+                                    </label>
+
+                                    <input
+                                        type="date"
+                                        id="reminderDate"
+                                    >
+
+                                </div>
+
+                                <div class="form-field">
+
+                                    <label for="reminderTime">
+                                        ساعت یادآوری
+                                    </label>
+
+                                    <input
+                                        type="time"
+                                        id="reminderTime"
+                                    >
+
+                                </div>
+
+                            </div>
+
+                            <small>
+                                یادآوری از طریق ربات تلگرام برایت ارسال می‌شود.
+                            </small>
+
+                        </div>
+
+                    </div>
+
+                    <button type="submit" class="add-button">
+                        + افزودن وظیفه
+                    </button>
 
                 </form>
 

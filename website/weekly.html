@@ -1,10 +1,12 @@
 
 <!DOCTYPE html>
 <html lang="fa" dir="rtl">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#0b100e">
+
     <title>برنامه هفتگی | تسک منیجر</title>
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -13,124 +15,173 @@
 
     <link rel="stylesheet" href="weekly.css">
 </head>
+
 <body>
 
-<div class="app">
+    <div class="app">
 
-    <header class="topbar">
-        <a href="dashboard.html" class="back-link">← بازگشت به داشبورد</a>
-        <a href="index.html" class="brand">
-            <span class="brand-icon">✓</span>
-            تسک<span>منیجر</span>
-        </a>
-    </header>
+        <header class="topbar">
+            <a href="dashboard.html" class="back-link">← بازگشت به داشبورد</a>
 
-    <main class="main-content">
+            <a href="index.html" class="brand">
+                <span class="brand-icon">✓</span>
+                تسک<span>منیجر</span>
+            </a>
+        </header>
 
-        <section class="page-heading">
-            <div>
-                <span class="eyebrow">مدیریت زمان</span>
-                <h1>برنامه هفتگی</h1>
-                <p>برای روزهای پیش رو برنامه‌ریزی کن و یادآوری‌هایت را تنظیم کن.</p>
-            </div>
-            <div class="week-badge">۷ روز آینده</div>
-        </section>
+        <main class="main-content">
 
-        <section class="week-section">
-            <div class="section-heading">
+            <section class="page-heading">
                 <div>
-                    <h2>انتخاب روز</h2>
-                    <p>برای مشاهده وظایف، یک روز را انتخاب کن.</p>
+                    <span class="eyebrow">مدیریت زمان</span>
+                    <h1>برنامه هفتگی</h1>
+                    <p>برای روزهای پیش رو برنامه‌ریزی کن و یادآوری‌هایت را تنظیم کن.</p>
                 </div>
-                <span id="weekRange" class="week-range"></span>
-            </div>
 
-            <div class="days-grid" id="daysGrid"></div>
-        </section>
+                <div class="week-badge">۷ روز آینده</div>
+            </section>
 
-        <section class="workspace">
+            <section class="week-section">
 
-            <div class="tasks-panel">
                 <div class="section-heading">
                     <div>
-                        <h2 id="selectedDayTitle">وظایف امروز</h2>
-                        <p id="selectedDaySubtitle">برنامه این روز</p>
+                        <h2>انتخاب روز</h2>
+                        <p>برای مشاهده وظایف، یک روز را انتخاب کن.</p>
                     </div>
-                    <span class="task-counter" id="taskCounter">۰ وظیفه</span>
+
+                    <span id="weekRange" class="week-range"></span>
                 </div>
 
-                <div id="taskList" class="task-list"></div>
-            </div>
+                <div class="days-grid" id="daysGrid"></div>
 
-            <aside class="form-panel">
-                <div class="form-heading">
-                    <span class="form-icon">＋</span>
-                    <div>
-                        <h2>افزودن وظیفه</h2>
-                        <p>وظیفه جدیدت را برنامه‌ریزی کن.</p>
+            </section>
+
+            <section class="workspace">
+
+                <div class="tasks-panel">
+
+                    <div class="section-heading">
+                        <div>
+                            <h2 id="selectedDayTitle">وظایف امروز</h2>
+                            <p id="selectedDaySubtitle">برنامه این روز</p>
+                        </div>
+
+                        <span class="task-counter" id="taskCounter">۰ وظیفه</span>
                     </div>
+
+                    <div id="taskList" class="task-list"></div>
+
                 </div>
 
-                <form id="taskForm">
+                <aside class="form-panel">
 
-                    <div class="field">
-                        <label for="taskTitle">عنوان وظیفه</label>
-                        <input
-                            id="taskTitle"
-                            type="text"
-                            placeholder="مثلاً مطالعه برنامه‌نویسی"
-                            maxlength="100"
-                            required
-                        >
+                    <div class="form-heading">
+                        <span class="form-icon">＋</span>
+
+                        <div>
+                            <h2>افزودن وظیفه</h2>
+                            <p>وظیفه جدیدت را برنامه‌ریزی کن.</p>
+                        </div>
                     </div>
 
-                    <div class="field">
-                        <label for="taskTime">ساعت انجام</label>
-                        <input id="taskTime" type="time" required>
-                    </div>
+                    <form id="taskForm">
 
-                    <div class="field">
-                        <label for="taskPriority">اولویت وظیفه</label>
-                        <select id="taskPriority">
-                            <option value="low">کم</option>
-                            <option value="medium" selected>متوسط</option>
-                            <option value="high">زیاد</option>
-                        </select>
-                    </div>
+                        <div class="field">
+                            <label for="taskTitle">عنوان وظیفه</label>
 
-                    <div class="field">
-                        <label for="reminderCount">تعداد دفعات یادآوری</label>
-                        <select id="reminderCount">
-                            <option value="0">بدون یادآوری</option>
-                            <option value="1">۱ بار</option>
-                            <option value="2" selected>۲ بار</option>
-                            <option value="3">۳ بار</option>
-                            <option value="4">۴ بار</option>
-                            <option value="5">۵ بار</option>
-                        </select>
-                    </div>
+                            <input
+                                id="taskTitle"
+                                type="text"
+                                placeholder="مثلاً مطالعه برنامه‌نویسی"
+                                maxlength="100"
+                                required
+                            >
+                        </div>
 
-                    <div id="reminderFields" class="reminder-fields">
-                        <div class="reminder-title">زمان یادآوری‌ها</div>
-                    </div>
+                        <div class="field">
+                            <label for="taskDueDate">تاریخ انجام وظیفه</label>
 
-                    <button class="submit-button" type="submit">
-                        ثبت وظیفه
-                        <span>←</span>
-                    </button>
+                            <input
+                                id="taskDueDate"
+                                type="date"
+                                required
+                            >
+                        </div>
 
-                </form>
-            </aside>
+                        <div class="field">
+                            <label for="taskPriority">اولویت وظیفه</label>
 
-        </section>
+                            <select id="taskPriority">
+                                <option value="low">کم</option>
+                                <option value="medium" selected>متوسط</option>
+                                <option value="high">زیاد</option>
+                            </select>
+                        </div>
 
-        <footer>
-            برنامه‌ریزی بهتر، روزهای پربارتر
-        </footer>
+                        <div class="reminder-section">
 
-    </main>
-</div>
+                            <label class="reminder-toggle">
+                                <input
+                                    id="reminderEnabled"
+                                    type="checkbox"
+                                >
 
-<script src="weekly.js"></script>
+                                <span>برای این وظیفه یادآوری تنظیم شود</span>
+                            </label>
+
+                            <div id="reminderFields" hidden>
+
+                                <div class="reminder-title">
+                                    زمان یادآوری
+                                </div>
+
+                                <div class="field">
+                                    <label for="reminderDate">روز یادآوری</label>
+
+                                    <input
+                                        id="reminderDate"
+                                        type="date"
+                                    >
+                                </div>
+
+                                <div class="field">
+                                    <label for="reminderTime">ساعت یادآوری</label>
+
+                                    <input
+                                        id="reminderTime"
+                                        type="time"
+                                    >
+                                </div>
+
+                                <small>
+                                    یادآوری باید مربوط به روزی قبل از تاریخ انجام وظیفه باشد.
+                                    پیام یادآوری از طریق ربات تلگرام ارسال می‌شود.
+                                </small>
+
+                            </div>
+
+                        </div>
+
+                        <button class="submit-button" type="submit">
+                            ثبت وظیفه
+                            <span>←</span>
+                        </button>
+
+                    </form>
+
+                </aside>
+
+            </section>
+
+            <footer>
+                برنامه‌ریزی بهتر، روزهای پربارتر
+            </footer>
+
+        </main>
+
+    </div>
+
+    <script src="weekly.js"></script>
+
 </body>
 </html>

@@ -8,6 +8,13 @@
 const taskForm = document.getElementById("taskForm");
 const taskInput = document.getElementById("taskInput");
 const taskPriority = document.getElementById("taskPriority");
+const taskDueDate = document.getElementById("taskDueDate");
+
+const reminderEnabled = document.getElementById("reminderEnabled");
+const reminderFields = document.getElementById("reminderFields");
+const reminderDate = document.getElementById("reminderDate");
+const reminderTime = document.getElementById("reminderTime");
+
 const taskList = document.getElementById("taskList");
 
 const dateFilter = document.getElementById("dateFilter");
@@ -50,6 +57,40 @@ function addDays(dateString, days) {
     return toISODate(date);
 }
 
+function formatDate(dateString) {
+    if (!dateString) return "تاریخ مشخص نشده";
+
+    const date = new Date(`${dateString}T12:00:00`);
+
+    return new Intl.DateTimeFormat("fa-IR", {
+        day: "numeric",
+        month: "long"
+    }).format(date);
+}
+
+function getDatePart(value) {
+    if (!value) return null;
+
+    if (typeof value === "string") {
+        return value.slice(0, 10);
+    }
+
+    return toISODate(new Date(value));
+}
+
+function getTimePart(value) {
+    if (!value) return "";
+
+    if (typeof value === "string") {
+        const match = value.match(/T(\d{2}:\d{2})| (\d{2}:\d{2})/);
+        return match ? match[1] || match[2] : "";
+    }
+
+    const date = new Date(value);
+
+    return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+
 // ================================
 // دریافت توکن CSRF
 // ================================
@@ -87,7 +128,6 @@ async function apiRequest(url, options = {}) {
         headers["Content-Type"] = "application/json";
     }
 
-    // درخواست‌های تغییردهنده اطلاعات نیاز به CSRF دارند
     if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
         const token = csrfToken || await getCsrfToken();
 
@@ -119,9 +159,7 @@ async function apiRequest(url, options = {}) {
             csrfToken = null;
         }
 
-        throw new Error(
-            data.message || "خطا در ارتباط با سرور"
-        );
+        throw new Error(data.message || "خطا در ارتباط با سرور");
     }
 
     return data;
@@ -132,16 +170,18 @@ async function apiRequest(url, options = {}) {
 // ================================
 
 function normalizeTask(task) {
-    const createdAt = task.created_at
-        ? new Date(task.created_at)
-        : new Date();
-
     return {
         id: task.id,
         title: task.title,
         priority: task.priority,
         completed: task.completed,
-        date: toISODate(createdAt)
+
+        date: task.due_date || getDatePart(task.due_at),
+
+        reminderDate: task.reminder_date || null,
+        reminderTime: task.reminder_time || "",
+
+        reminderSent: task.reminder_sent
     };
 }
 
@@ -157,6 +197,24 @@ if (todayDateElement) {
             month: "long",
             year: "numeric"
         }).format(new Date());
+}
+
+// ================================
+// فعال و غیرفعال کردن یادآوری
+// ================================
+
+if (reminderEnabled && reminderFields) {
+    reminderEnabled.addEventListener("change", () => {
+        reminderFields.hidden = !reminderEnabled.checked;
+
+        reminderDate.required = reminderEnabled.checked;
+        reminderTime.required = reminderEnabled.checked;
+
+        if (!reminderEnabled.checked) {
+            reminderDate.value = "";
+            reminderTime.value = "";
+        }
+    });
 }
 
 // ================================
@@ -212,6 +270,7 @@ function getVisibleTasks() {
 
         if (selectedDate === "week") {
             dateMatches =
+                task.date &&
                 task.date >= today &&
                 task.date <= lastAllowedDate;
         }
@@ -226,7 +285,10 @@ function getVisibleTasks() {
 
         return dateMatches && statusMatches;
 
-    }).sort((a, b) => a.date.localeCompare(b.date));
+    }).sort((a, b) => {
+        return (a.date || "9999-99-99")
+            .localeCompare(b.date || "9999-99-99");
+    });
 }
 
 // ================================
@@ -247,16 +309,12 @@ function renderTasks() {
         const item = document.createElement("div");
         item.className = "task-item";
 
-        // چک‌باکس تکمیل وظیفه
         const checkbox = document.createElement("input");
 
         checkbox.type = "checkbox";
         checkbox.className = "task-check";
         checkbox.checked = task.completed;
-        checkbox.setAttribute(
-            "aria-label",
-            "تغییر وضعیت وظیفه"
-        );
+        checkbox.setAttribute("aria-label", "تغییر وضعیت وظیفه");
 
         checkbox.addEventListener("change", async () => {
             checkbox.disabled = true;
@@ -276,7 +334,6 @@ function renderTasks() {
             }
         });
 
-        // اطلاعات وظیفه
         const info = document.createElement("div");
         info.className = "task-info";
 
@@ -299,18 +356,30 @@ function renderTasks() {
         priority.textContent =
             priorityNames[task.priority] || "اولویت متوسط";
 
-        info.append(title, priority);
+        const date = document.createElement("small");
+        date.textContent = task.date
+            ? `تاریخ انجام: ${formatDate(task.date)}`
+            : "بدون تاریخ انجام";
 
-        // دکمه حذف
+        info.append(title, priority, date);
+
+        if (task.reminderDate && task.reminderTime) {
+            const reminder = document.createElement("small");
+
+            reminder.className = "task-reminder";
+
+            reminder.textContent =
+                `یادآوری: ${formatDate(task.reminderDate)} - ${task.reminderTime}`;
+
+            info.appendChild(reminder);
+        }
+
         const deleteButton = document.createElement("button");
 
         deleteButton.className = "delete-task";
         deleteButton.type = "button";
         deleteButton.textContent = "×";
-        deleteButton.setAttribute(
-            "aria-label",
-            "حذف وظیفه"
-        );
+        deleteButton.setAttribute("aria-label", "حذف وظیفه");
 
         deleteButton.addEventListener("click", async () => {
             if (!confirm("آیا از حذف این وظیفه مطمئنی؟")) {
@@ -398,8 +467,36 @@ taskForm.addEventListener("submit", async event => {
 
     const title = taskInput.value.trim();
     const priority = taskPriority.value;
+    const dueDate = taskDueDate.value;
+
+    const hasReminder = reminderEnabled.checked;
+
+    const selectedReminderDate = hasReminder
+        ? reminderDate.value
+        : null;
+
+    const selectedReminderTime = hasReminder
+        ? reminderTime.value
+        : null;
 
     if (!title || isLoading) return;
+
+    if (hasReminder) {
+        if (!dueDate) {
+            alert("برای تنظیم یادآوری، ابتدا تاریخ انجام وظیفه را وارد کن.");
+            return;
+        }
+
+        if (!selectedReminderDate || !selectedReminderTime) {
+            alert("روز و ساعت یادآوری را وارد کن.");
+            return;
+        }
+
+        if (selectedReminderDate >= dueDate) {
+            alert("روز یادآوری باید قبل از روز انجام وظیفه باشد.");
+            return;
+        }
+    }
 
     const submitButton = taskForm.querySelector(
         'button[type="submit"]'
@@ -414,12 +511,18 @@ taskForm.addEventListener("submit", async event => {
             method: "POST",
             body: JSON.stringify({
                 title,
-                priority
+                priority,
+                dueDate: dueDate || null,
+                reminderDate: selectedReminderDate,
+                reminderTime: selectedReminderTime
             })
         });
 
-        taskInput.value = "";
-        taskPriority.value = "medium";
+        taskForm.reset();
+
+        reminderFields.hidden = true;
+        reminderDate.required = false;
+        reminderTime.required = false;
 
         dateFilter.value = "all";
         statusFilter.value = "all";
