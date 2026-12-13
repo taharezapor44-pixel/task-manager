@@ -18,7 +18,7 @@ const userStates = new Map();
 const OWNER_TELEGRAM_ID = String(process.env.OWNER_TELEGRAM_ID);
 
 // =====================================
-// اعتبارسنجی
+// ابزارهای تاریخ و اعتبارسنجی
 // =====================================
 
 function isValidDate(value) {
@@ -40,15 +40,59 @@ function isValidTime(value) {
         /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
 }
 
-function formatDate(date) {
-    if (!date) return "بدون تاریخ";
+function getIranToday() {
+    const parts = new Intl.DateTimeFormat("en-US", {
+        timeZone: "Asia/Tehran",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+    }).formatToParts(new Date());
+
+    const get = type =>
+        parts.find(part => part.type === type).value;
+
+    return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
+function addDays(dateString, amount) {
+    const [year, month, day] = dateString.split("-").map(Number);
+
+    const date = new Date(
+        Date.UTC(year, month - 1, day + amount, 12)
+    );
+
+    return [
+        date.getUTCFullYear(),
+        String(date.getUTCMonth() + 1).padStart(2, "0"),
+        String(date.getUTCDate()).padStart(2, "0")
+    ].join("-");
+}
+
+function formatChoiceDate(dateString) {
+    if (!dateString) return "بدون تاریخ";
+
+    const date = new Date(`${dateString}T12:00:00Z`);
+
+    return new Intl.DateTimeFormat("fa-IR-u-ca-persian", {
+        timeZone: "UTC",
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+        year: "numeric"
+    }).format(date);
+}
+
+function formatDate(dateString) {
+    if (!dateString) return "بدون تاریخ";
+
+    const date = new Date(`${dateString}T12:00:00Z`);
 
     return new Intl.DateTimeFormat("fa-IR-u-ca-persian", {
         timeZone: "UTC",
         day: "numeric",
         month: "long",
         year: "numeric"
-    }).format(new Date(`${date}T12:00:00Z`));
+    }).format(date);
 }
 
 function formatPriority(priority) {
@@ -59,6 +103,42 @@ function formatPriority(priority) {
     };
 
     return priorities[priority] || "متوسط";
+}
+
+// =====================================
+// ساخت دکمه‌های انتخاب تاریخ
+// =====================================
+
+function getDateKeyboard(step, dueDate = null) {
+    const today = getIranToday();
+    const buttons = [];
+
+    for (let i = 0; i < 7; i++) {
+        const date = addDays(today, i);
+
+        if (dueDate && date >= dueDate) {
+            continue;
+        }
+
+        buttons.push(
+            Markup.button.callback(
+                formatChoiceDate(date),
+                `${step}_${date}`
+            )
+        );
+    }
+
+    const rows = [];
+
+    for (let i = 0; i < buttons.length; i += 2) {
+        rows.push(buttons.slice(i, i + 2));
+    }
+
+    rows.push([
+        Markup.button.callback("لغو عملیات", "cancel_action")
+    ]);
+
+    return Markup.inlineKeyboard(rows);
 }
 
 // =====================================
@@ -143,6 +223,28 @@ async function showMainMenu(ctx, edit = false) {
 }
 
 // =====================================
+// شروع افزودن وظیفه
+// =====================================
+
+async function startAddTask(ctx, edit = false) {
+    userStates.set(ctx.from.id, {
+        action: "add",
+        step: "title"
+    });
+
+    const message =
+        "➕ افزودن وظیفه\n\n" +
+        "عنوان وظیفه جدید رو ارسال کن.\n\n" +
+        "حداکثر ۱۰۰ کاراکتر.";
+
+    if (edit) {
+        await ctx.editMessageText(message, cancelKeyboard());
+    } else {
+        await ctx.reply(message, cancelKeyboard());
+    }
+}
+
+// =====================================
 // ذخیره وظیفه جدید
 // =====================================
 
@@ -150,6 +252,10 @@ async function saveNewTask(ctx, ownerId, state) {
     const hasReminder = Boolean(
         state.reminderDate && state.reminderTime
     );
+
+    if (state.dueDate && !isValidDate(state.dueDate)) {
+        return ctx.reply("تاریخ انجام وظیفه معتبر نیست.");
+    }
 
     if (hasReminder) {
         if (
@@ -265,24 +371,6 @@ bot.action("cancel_action", async (ctx) => {
 // شروع افزودن وظیفه
 // =====================================
 
-async function startAddTask(ctx, edit = false) {
-    userStates.set(ctx.from.id, {
-        action: "add",
-        step: "title"
-    });
-
-    const message =
-        "➕ افزودن وظیفه\n\n" +
-        "عنوان وظیفه جدید رو ارسال کن.\n\n" +
-        "حداکثر ۱۰۰ کاراکتر.";
-
-    if (edit) {
-        await ctx.editMessageText(message, cancelKeyboard());
-    } else {
-        await ctx.reply(message, cancelKeyboard());
-    }
-}
-
 bot.action("add_task", async (ctx) => {
     try {
         const ownerId = await getOwner(ctx);
@@ -293,6 +381,60 @@ bot.action("add_task", async (ctx) => {
 
     } catch (error) {
         console.error("Add menu error:", error);
+    }
+});
+
+// =====================================
+// انتخاب تاریخ انجام از دکمه‌ها
+// =====================================
+
+bot.action(/^due_date_(\d{4}-\d{2}-\d{2})$/, async (ctx) => {
+    try {
+        const ownerId = await getOwner(ctx);
+        if (!ownerId) return;
+
+        const state = userStates.get(ctx.from.id);
+
+        if (!state || state.action !== "add" || state.step !== "dueDate") {
+            await ctx.answerCbQuery("این عملیات منقضی شده است.");
+            return;
+        }
+
+        const selectedDate = ctx.match[1];
+        const today = getIranToday();
+
+        if (
+            !isValidDate(selectedDate) ||
+            selectedDate < today ||
+            selectedDate > addDays(today, 6)
+        ) {
+            await ctx.answerCbQuery("این تاریخ دیگر قابل انتخاب نیست.");
+            return;
+        }
+
+        state.dueDate = selectedDate;
+        state.step = "priority";
+
+        await ctx.answerCbQuery("تاریخ انتخاب شد.");
+
+        await ctx.editMessageText(
+            `📅 تاریخ انجام:\n${formatChoiceDate(selectedDate)}\n\n` +
+            "🎯 حالا اولویت وظیفه رو انتخاب کن:",
+            Markup.inlineKeyboard([
+                [
+                    Markup.button.callback("🟢 کم", "priority_low"),
+                    Markup.button.callback("🟡 متوسط", "priority_medium"),
+                    Markup.button.callback("🔴 زیاد", "priority_high")
+                ],
+                [
+                    Markup.button.callback("لغو", "cancel_action")
+                ]
+            ])
+        );
+
+    } catch (error) {
+        console.error("Due date selection error:", error);
+        await ctx.answerCbQuery("خطا در انتخاب تاریخ.");
     }
 });
 
@@ -313,13 +455,6 @@ bot.action(/^priority_(low|medium|high)$/, async (ctx) => {
         }
 
         state.priority = ctx.match[1];
-
-        if (!state.dueDate) {
-            await ctx.answerCbQuery();
-            await saveNewTask(ctx, ownerId, state);
-            return;
-        }
-
         state.step = "reminderChoice";
 
         await ctx.answerCbQuery();
@@ -364,22 +499,104 @@ bot.action("reminder_yes", async (ctx) => {
             return;
         }
 
+        const today = getIranToday();
+        const availableDates = [];
+
+        for (let i = 0; i < 7; i++) {
+            const date = addDays(today, i);
+
+            if (date < state.dueDate) {
+                availableDates.push(date);
+            }
+        }
+
+        if (availableDates.length === 0) {
+            await ctx.answerCbQuery();
+
+            await ctx.editMessageText(
+                "برای این وظیفه روزی قبل از تاریخ انجام در دسترس نیست.",
+                Markup.inlineKeyboard([
+                    [
+                        Markup.button.callback(
+                            "ثبت بدون یادآوری",
+                            "reminder_no"
+                        )
+                    ],
+                    [
+                        Markup.button.callback("لغو", "cancel_action")
+                    ]
+                ])
+            );
+
+            return;
+        }
+
         state.step = "reminderDate";
 
         await ctx.answerCbQuery();
 
         await ctx.editMessageText(
-            "📅 تاریخ یادآوری رو وارد کن.\n\n" +
-            "فرمت: YYYY-MM-DD\n" +
-            "مثال: 2026-12-20\n\n" +
-            "تاریخ یادآوری باید قبل از تاریخ انجام وظیفه باشد.",
-            cancelKeyboard()
+            "⏰ روز یادآوری رو انتخاب کن:\n\n" +
+            "فقط روزهای قبل از تاریخ انجام نمایش داده شده‌اند.",
+            getDateKeyboard("reminder_date", state.dueDate)
         );
 
     } catch (error) {
         console.error("Reminder yes error:", error);
     }
 });
+
+// =====================================
+// دریافت تاریخ یادآوری
+// =====================================
+
+bot.action(/^reminder_date_(\d{4}-\d{2}-\d{2})$/, async (ctx) => {
+    try {
+        const ownerId = await getOwner(ctx);
+        if (!ownerId) return;
+
+        const state = userStates.get(ctx.from.id);
+
+        if (!state || state.action !== "add" || state.step !== "reminderDate") {
+            await ctx.answerCbQuery("این عملیات منقضی شده است.");
+            return;
+        }
+
+        const selectedDate = ctx.match[1];
+        const today = getIranToday();
+
+        if (
+            !isValidDate(selectedDate) ||
+            selectedDate < today ||
+            selectedDate >= state.dueDate ||
+            selectedDate > addDays(today, 6)
+        ) {
+            await ctx.answerCbQuery("این تاریخ برای یادآوری مجاز نیست.");
+            return;
+        }
+
+        state.reminderDate = selectedDate;
+        state.step = "reminderTime";
+
+        await ctx.answerCbQuery("روز یادآوری انتخاب شد.");
+
+        await ctx.editMessageText(
+            `📅 روز یادآوری:\n${formatChoiceDate(selectedDate)}\n\n` +
+            "🕒 حالا ساعت یادآوری رو وارد کن.\n\n" +
+            "فرمت ۲۴ ساعته:\n" +
+            "مثال: 08:30 یا 17:45",
+            cancelKeyboard()
+        );
+
+    } catch (error) {
+        console.error("Reminder date selection error:", error);
+        await ctx.answerCbQuery("خطا در انتخاب تاریخ.");
+    }
+});
+
+// =====================================
+// ثبت بدون یادآوری
+// =====================================
 
 bot.action("reminder_no", async (ctx) => {
     try {
@@ -389,8 +606,11 @@ bot.action("reminder_no", async (ctx) => {
         const state = userStates.get(ctx.from.id);
 
         if (!state || state.action !== "add" || state.step !== "reminderChoice") {
-            await ctx.answerCbQuery("این عملیات منقضی شده است.");
-            return;
+            // این گزینه در حالت تاریخ نامعتبر هم مجاز است.
+            if (!state || state.action !== "add") {
+                await ctx.answerCbQuery("این عملیات منقضی شده است.");
+                return;
+            }
         }
 
         await ctx.answerCbQuery();
@@ -870,7 +1090,7 @@ bot.action("help", async (ctx) => {
             "🗑 حذف: حذف وظیفه با تأیید\n" +
             "📅 برنامه هفتگی: مشاهده وظایف دارای تاریخ سررسید\n" +
             "📊 آمار: مشاهده گزارش وظایف\n\n" +
-            "تاریخ‌ها با فرمت میلادی YYYY-MM-DD وارد می‌شوند.\n" +
+            "تاریخ‌ها از طریق دکمه‌های شمسی انتخاب می‌شوند.\n" +
             "یادآوری‌ها بر اساس ساعت تهران تنظیم می‌شوند.",
             Markup.inlineKeyboard([
                 [Markup.button.callback("بازگشت به منو", "main_menu")]
@@ -889,7 +1109,6 @@ bot.action("help", async (ctx) => {
 bot.on("text", async (ctx, next) => {
     const text = ctx.message.text.trim();
 
-    // دستورها باید به هندلر مخصوص خودشان برسند.
     if (text.startsWith("/")) {
         return next();
     }
@@ -902,7 +1121,7 @@ bot.on("text", async (ctx, next) => {
 
         if (!state) return;
 
-        // مرحله اول: عنوان وظیفه
+        // عنوان وظیفه
         if (state.action === "add" && state.step === "title") {
             if (!text) {
                 return ctx.reply("عنوان نمی‌تواند خالی باشد.");
@@ -916,74 +1135,12 @@ bot.on("text", async (ctx, next) => {
             state.step = "dueDate";
 
             return ctx.reply(
-                "📅 تاریخ انجام وظیفه رو وارد کن.\n\n" +
-                "فرمت: YYYY-MM-DD\n" +
-                "مثال: 2026-12-20\n\n" +
-                "اگر وظیفه تاریخ مشخصی ندارد، بنویس: بدون تاریخ",
-                cancelKeyboard()
+                "📅 تاریخ انجام وظیفه رو از گزینه‌های زیر انتخاب کن:",
+                getDateKeyboard("due_date")
             );
         }
 
-        // مرحله دوم: تاریخ انجام
-        if (state.action === "add" && state.step === "dueDate") {
-            if (text === "بدون تاریخ") {
-                state.dueDate = null;
-            } else {
-                if (!isValidDate(text)) {
-                    return ctx.reply(
-                        "❌ تاریخ معتبر نیست.\n" +
-                        "لطفاً با فرمت YYYY-MM-DD وارد کن."
-                    );
-                }
-
-                state.dueDate = text;
-            }
-
-            state.step = "priority";
-
-            return ctx.reply(
-                "🎯 اولویت وظیفه رو انتخاب کن:",
-                Markup.inlineKeyboard([
-                    [
-                        Markup.button.callback("🟢 کم", "priority_low"),
-                        Markup.button.callback("🟡 متوسط", "priority_medium"),
-                        Markup.button.callback("🔴 زیاد", "priority_high")
-                    ],
-                    [
-                        Markup.button.callback("لغو", "cancel_action")
-                    ]
-                ])
-            );
-        }
-
-        // مرحله سوم: تاریخ یادآوری
-        if (state.action === "add" && state.step === "reminderDate") {
-            if (!isValidDate(text)) {
-                return ctx.reply(
-                    "❌ تاریخ معتبر نیست.\n" +
-                    "لطفاً با فرمت YYYY-MM-DD وارد کن."
-                );
-            }
-
-            if (text >= state.dueDate) {
-                return ctx.reply(
-                    "❌ تاریخ یادآوری باید قبل از تاریخ انجام وظیفه باشد.\n" +
-                    "یک تاریخ زودتر وارد کن."
-                );
-            }
-
-            state.reminderDate = text;
-            state.step = "reminderTime";
-
-            return ctx.reply(
-                "🕒 ساعت یادآوری رو وارد کن.\n\n" +
-                "فرمت ۲۴ ساعته: HH:MM\n" +
-                "مثال: 08:30 یا 17:45",
-                cancelKeyboard()
-            );
-        }
-
-        // مرحله چهارم: ساعت یادآوری
+        // ساعت یادآوری
         if (state.action === "add" && state.step === "reminderTime") {
             if (!isValidTime(text)) {
                 return ctx.reply(
@@ -1179,6 +1336,7 @@ bot.command("delete", async (ctx) => {
 
 let reminderInterval = null;
 let isCheckingReminders = false;
+let botStarted = false;
 
 async function sendPendingReminders() {
     if (isCheckingReminders) return;
@@ -1230,7 +1388,7 @@ async function sendPendingReminders() {
                 const message =
                     "⏰ یادآوری وظیفه\n\n" +
                     `📌 ${task.title}\n\n` +
-                    `📅 تاریخ یادآوری: ${task.reminder_date}\n` +
+                    `📅 تاریخ یادآوری: ${formatChoiceDate(task.reminder_date)}\n` +
                     `🕒 ساعت یادآوری: ${task.reminder_time}\n\n` +
                     "برای مشاهده وظایفت وارد سایت یا ربات شو.";
 
@@ -1313,6 +1471,7 @@ async function startBot() {
     console.log("در حال اتصال ربات به تلگرام...");
 
     await bot.launch();
+    botStarted = true;
 
     console.log("Telegram bot is running.");
 
@@ -1321,7 +1480,11 @@ async function startBot() {
 
 function stopBot(signal) {
     stopReminderScheduler();
-    bot.stop(signal);
+
+    if (botStarted) {
+        botStarted = false;
+        bot.stop(signal);
+    }
 }
 
 module.exports = {
