@@ -38,33 +38,45 @@ let csrfToken = null;
 const numberFa = number =>
     new Intl.NumberFormat("fa-IR").format(number);
 
-function toISODate(date) {
-    const year = date.getFullYear();
-    const month = String(date.getMonth() + 1).padStart(2, "0");
-    const day = String(date.getDate()).padStart(2, "0");
+// تاریخ میلادی با منطقه زمانی ایران
+function getIranISODate(date = new Date()) {
+    const parts = new Intl.DateTimeFormat("en-US", {
+        timeZone: "Asia/Tehran",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+    }).formatToParts(date);
+
+    const year = parts.find(p => p.type === "year").value;
+    const month = parts.find(p => p.type === "month").value;
+    const day = parts.find(p => p.type === "day").value;
 
     return `${year}-${month}-${day}`;
 }
 
 function getToday() {
-    return toISODate(new Date());
+    return getIranISODate();
 }
 
 function addDays(dateString, days) {
-    const date = new Date(`${dateString}T12:00:00`);
-    date.setDate(date.getDate() + days);
+    const date = new Date(`${dateString}T12:00:00Z`);
 
-    return toISODate(date);
+    date.setUTCDate(date.getUTCDate() + days);
+
+    return date.toISOString().slice(0, 10);
 }
 
+// نمایش تاریخ میلادی به شمسی
 function formatDate(dateString) {
     if (!dateString) return "تاریخ مشخص نشده";
 
-    const date = new Date(`${dateString}T12:00:00`);
+    const date = new Date(`${dateString}T12:00:00Z`);
 
-    return new Intl.DateTimeFormat("fa-IR", {
+    return new Intl.DateTimeFormat("fa-IR-u-ca-persian", {
+        timeZone: "UTC",
         day: "numeric",
-        month: "long"
+        month: "long",
+        year: "numeric"
     }).format(date);
 }
 
@@ -75,7 +87,7 @@ function getDatePart(value) {
         return value.slice(0, 10);
     }
 
-    return toISODate(new Date(value));
+    return getIranISODate(new Date(value));
 }
 
 function getTimePart(value) {
@@ -89,6 +101,53 @@ function getTimePart(value) {
     const date = new Date(value);
 
     return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+
+// ================================
+// تبدیل تاریخ انتخاب‌شده شمسی
+// به تاریخ استاندارد میلادی
+// ================================
+
+function initializeJalaliDatepickers() {
+    if (
+        typeof jQuery === "undefined" ||
+        typeof jQuery.fn.pDatepicker !== "function"
+    ) {
+        alert("بارگذاری تقویم شمسی ناموفق بود. اتصال اینترنت را بررسی کن.");
+        return;
+    }
+
+    [taskDueDate, reminderDate].forEach(input => {
+        if (!input) return;
+
+        jQuery(input).pDatepicker({
+            format: "YYYY/MM/DD",
+            initialValue: false,
+            autoClose: true,
+            observer: true,
+            calendar: {
+                persian: {
+                    locale: "fa"
+                }
+            },
+            onSelect: function (unix) {
+                input.dataset.isoDate = getIranISODate(
+                    new Date(unix)
+                );
+            }
+        });
+    });
+}
+
+function getSelectedISODate(input) {
+    return input?.dataset.isoDate || "";
+}
+
+function clearSelectedDate(input) {
+    if (!input) return;
+
+    input.value = "";
+    delete input.dataset.isoDate;
 }
 
 // ================================
@@ -186,18 +245,25 @@ function normalizeTask(task) {
 }
 
 // ================================
-// تاریخ داشبورد
+// تاریخ امروز داشبورد
 // ================================
 
 if (todayDateElement) {
     todayDateElement.textContent =
-        new Intl.DateTimeFormat("fa-IR", {
+        new Intl.DateTimeFormat("fa-IR-u-ca-persian", {
+            timeZone: "Asia/Tehran",
             weekday: "long",
             day: "numeric",
             month: "long",
             year: "numeric"
         }).format(new Date());
 }
+
+// ================================
+// فعال‌سازی تقویم شمسی
+// ================================
+
+initializeJalaliDatepickers();
 
 // ================================
 // فعال و غیرفعال کردن یادآوری
@@ -211,7 +277,7 @@ if (reminderEnabled && reminderFields) {
         reminderTime.required = reminderEnabled.checked;
 
         if (!reminderEnabled.checked) {
-            reminderDate.value = "";
+            clearSelectedDate(reminderDate);
             reminderTime.value = "";
         }
     });
@@ -467,12 +533,14 @@ taskForm.addEventListener("submit", async event => {
 
     const title = taskInput.value.trim();
     const priority = taskPriority.value;
-    const dueDate = taskDueDate.value;
+
+    // دریافت تاریخ میلادی متناظر با تاریخ شمسی انتخاب‌شده
+    const dueDate = getSelectedISODate(taskDueDate);
 
     const hasReminder = reminderEnabled.checked;
 
     const selectedReminderDate = hasReminder
-        ? reminderDate.value
+        ? getSelectedISODate(reminderDate)
         : null;
 
     const selectedReminderTime = hasReminder
@@ -480,6 +548,11 @@ taskForm.addEventListener("submit", async event => {
         : null;
 
     if (!title || isLoading) return;
+
+    if (taskDueDate.value && !dueDate) {
+        alert("تاریخ انجام را دوباره از تقویم انتخاب کن.");
+        return;
+    }
 
     if (hasReminder) {
         if (!dueDate) {
@@ -519,6 +592,9 @@ taskForm.addEventListener("submit", async event => {
         });
 
         taskForm.reset();
+
+        clearSelectedDate(taskDueDate);
+        clearSelectedDate(reminderDate);
 
         reminderFields.hidden = true;
         reminderDate.required = false;

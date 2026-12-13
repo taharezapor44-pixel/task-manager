@@ -102,6 +102,85 @@ function formatTime(time) {
 }
 
 // ================================
+// تقویم شمسی و تبدیل تاریخ
+// ================================
+
+function getIranISODate(date) {
+    const parts = new Intl.DateTimeFormat("en-US", {
+        timeZone: "Asia/Tehran",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+    }).formatToParts(date);
+
+    const get = type =>
+        parts.find(part => part.type === type).value;
+
+    return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
+function initializeJalaliDatepickers() {
+    if (
+        typeof jQuery === "undefined" ||
+        !jQuery.fn.pDatepicker
+    ) {
+        console.error("کتابخانه تقویم شمسی بارگذاری نشده است.");
+        alert("تقویم شمسی بارگذاری نشد. اتصال اینترنت را بررسی کن.");
+        return;
+    }
+
+    [taskDueDate, reminderDate].forEach(input => {
+        jQuery(input).pDatepicker({
+            format: "YYYY/MM/DD",
+            initialValue: false,
+            autoClose: true,
+            observer: true,
+
+            calendar: {
+                persian: {
+                    locale: "fa"
+                }
+            },
+
+            onSelect: function(unix) {
+                input.dataset.isoDate =
+                    getIranISODate(new Date(unix));
+            }
+        });
+    });
+}
+
+function getSelectedISODate(input) {
+    return input.dataset.isoDate || "";
+}
+
+function clearSelectedDate(input) {
+    input.value = "";
+    delete input.dataset.isoDate;
+}
+
+function setSelectedDate(input, isoDate) {
+    if (!isoDate) {
+        clearSelectedDate(input);
+        return;
+    }
+
+    const date = fromISODate(isoDate);
+
+    input.dataset.isoDate = isoDate;
+
+    input.value = new Intl.DateTimeFormat(
+        "en-US-u-ca-persian",
+        {
+            timeZone: "UTC",
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit"
+        }
+    ).format(date).replace(/\//g, "/");
+}
+
+// ================================
 // ساخت روزهای هفته
 // ================================
 
@@ -233,7 +312,6 @@ function normalizeTask(task) {
         priority: task.priority || "medium",
         completed: Boolean(task.completed),
 
-        // تاریخ‌های محلی تهران که API برمی‌گرداند
         date: task.due_date || (
             task.due_at
                 ? String(task.due_at).slice(0, 10)
@@ -335,8 +413,7 @@ function renderDays() {
         card.addEventListener("click", () => {
             selectedDate = day.date;
 
-            // تاریخ فرم با روز انتخاب‌شده هماهنگ شود
-            taskDueDate.value = selectedDate;
+            setSelectedDate(taskDueDate, selectedDate);
 
             renderDays();
             renderTasks();
@@ -399,17 +476,13 @@ function renderTasks() {
         const card = document.createElement("div");
         card.className = "task-card";
 
-        // چک‌باکس تکمیل وظیفه
         const checkbox = document.createElement("input");
 
         checkbox.type = "checkbox";
         checkbox.className = "task-check";
         checkbox.checked = task.completed;
 
-        checkbox.setAttribute(
-            "aria-label",
-            "تکمیل وظیفه"
-        );
+        checkbox.setAttribute("aria-label", "تکمیل وظیفه");
 
         checkbox.addEventListener("change", async () => {
             checkbox.disabled = true;
@@ -417,9 +490,7 @@ function renderTasks() {
             try {
                 await apiRequest(
                     `${API_URL}/${task.id}/complete`,
-                    {
-                        method: "PATCH"
-                    }
+                    { method: "PATCH" }
                 );
 
                 await loadTasks();
@@ -432,7 +503,6 @@ function renderTasks() {
             }
         });
 
-        // اطلاعات وظیفه
         const details = document.createElement("div");
         details.className = "task-details";
 
@@ -447,13 +517,11 @@ function renderTasks() {
         meta.className = "task-meta";
 
         const date = document.createElement("span");
-
         date.textContent =
             `تاریخ انجام: ${formatDate(task.date)}`;
 
         meta.appendChild(date);
 
-        // اولویت
         const priority = document.createElement("span");
 
         priority.className =
@@ -470,7 +538,6 @@ function renderTasks() {
 
         details.append(title, meta, priority);
 
-        // یادآوری
         if (task.reminderDate && task.reminderTime) {
             const reminder = document.createElement("small");
 
@@ -482,17 +549,13 @@ function renderTasks() {
             details.appendChild(reminder);
         }
 
-        // دکمه حذف
         const deleteButton = document.createElement("button");
 
         deleteButton.type = "button";
         deleteButton.className = "delete-button";
         deleteButton.textContent = "×";
 
-        deleteButton.setAttribute(
-            "aria-label",
-            "حذف وظیفه"
-        );
+        deleteButton.setAttribute("aria-label", "حذف وظیفه");
 
         deleteButton.addEventListener("click", async () => {
             if (!confirm("آیا از حذف این وظیفه مطمئنی؟")) {
@@ -504,16 +567,13 @@ function renderTasks() {
             try {
                 await apiRequest(
                     `${API_URL}/${task.id}`,
-                    {
-                        method: "DELETE"
-                    }
+                    { method: "DELETE" }
                 );
 
                 await loadTasks();
 
             } catch (error) {
                 alert(error.message);
-
                 deleteButton.disabled = false;
             }
         });
@@ -535,7 +595,7 @@ reminderEnabled.addEventListener("change", () => {
     reminderTime.required = reminderEnabled.checked;
 
     if (!reminderEnabled.checked) {
-        reminderDate.value = "";
+        clearSelectedDate(reminderDate);
         reminderTime.value = "";
     }
 });
@@ -550,13 +610,13 @@ taskForm.addEventListener("submit", async event => {
     if (isLoading) return;
 
     const title = taskTitle.value.trim();
-    const dueDate = taskDueDate.value;
+    const dueDate = getSelectedISODate(taskDueDate);
     const priority = taskPriority.value;
 
     const hasReminder = reminderEnabled.checked;
 
     const selectedReminderDate = hasReminder
-        ? reminderDate.value
+        ? getSelectedISODate(reminderDate)
         : null;
 
     const selectedReminderTime = hasReminder
@@ -569,7 +629,7 @@ taskForm.addEventListener("submit", async event => {
     }
 
     if (!dueDate) {
-        alert("تاریخ انجام وظیفه را انتخاب کن.");
+        alert("تاریخ انجام وظیفه را از تقویم انتخاب کن.");
         return;
     }
 
@@ -612,8 +672,8 @@ taskForm.addEventListener("submit", async event => {
         reminderDate.required = false;
         reminderTime.required = false;
 
-        // پس از ثبت، همان روز انتخاب‌شده باقی بماند
-        taskDueDate.value = selectedDate;
+        clearSelectedDate(reminderDate);
+        setSelectedDate(taskDueDate, selectedDate);
 
         await loadTasks();
 
@@ -633,7 +693,9 @@ taskForm.addEventListener("submit", async event => {
 // شروع برنامه
 // ================================
 
-taskDueDate.value = selectedDate;
+initializeJalaliDatepickers();
+
+setSelectedDate(taskDueDate, selectedDate);
 
 reminderFields.hidden = true;
 
