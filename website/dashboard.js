@@ -1,4 +1,10 @@
 
+"use strict";
+
+// ================================
+// عناصر صفحه
+// ================================
+
 const taskForm = document.getElementById("taskForm");
 const taskInput = document.getElementById("taskInput");
 const taskPriority = document.getElementById("taskPriority");
@@ -7,15 +13,24 @@ const taskList = document.getElementById("taskList");
 const dateFilter = document.getElementById("dateFilter");
 const statusFilter = document.getElementById("statusFilter");
 
+const menuToggle = document.getElementById("menuToggle");
+const sidebar = document.getElementById("sidebar");
+const logoutButton = document.getElementById("logoutButton");
+const todayDateElement = document.getElementById("todayDate");
+
 const API_URL = "/api/tasks";
 
 let tasks = [];
 let isLoading = false;
+let csrfToken = null;
+
+// ================================
+// ابزارهای عمومی
+// ================================
 
 const numberFa = number =>
     new Intl.NumberFormat("fa-IR").format(number);
 
-// تاریخ محلی
 function toISODate(date) {
     const year = date.getFullYear();
     const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -31,13 +46,91 @@ function getToday() {
 function addDays(dateString, days) {
     const date = new Date(`${dateString}T12:00:00`);
     date.setDate(date.getDate() + days);
+
     return toISODate(date);
 }
 
-const today = getToday();
-const lastAllowedDate = addDays(today, 7);
+// ================================
+// دریافت توکن CSRF
+// ================================
 
-// تبدیل اطلاعات دیتابیس به ساختار موردنیاز سایت
+async function getCsrfToken() {
+    const response = await fetch("/api/csrf-token", {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store"
+    });
+
+    const data = await response.json();
+
+    if (!response.ok || !data.csrfToken) {
+        throw new Error("دریافت توکن امنیتی ناموفق بود.");
+    }
+
+    csrfToken = data.csrfToken;
+
+    return csrfToken;
+}
+
+// ================================
+// ارتباط با سرور
+// ================================
+
+async function apiRequest(url, options = {}) {
+    const method = (options.method || "GET").toUpperCase();
+
+    const headers = {
+        ...(options.headers || {})
+    };
+
+    if (options.body !== undefined) {
+        headers["Content-Type"] = "application/json";
+    }
+
+    // درخواست‌های تغییردهنده اطلاعات نیاز به CSRF دارند
+    if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
+        const token = csrfToken || await getCsrfToken();
+
+        headers["X-CSRF-Token"] = token;
+    }
+
+    const response = await fetch(url, {
+        ...options,
+        method,
+        headers,
+        credentials: "same-origin"
+    });
+
+    let data = {};
+
+    try {
+        data = await response.json();
+    } catch {
+        data = {};
+    }
+
+    if (response.status === 401) {
+        window.location.href = "/login.html";
+        throw new Error("نشست شما پایان یافته است.");
+    }
+
+    if (!response.ok) {
+        if (response.status === 403) {
+            csrfToken = null;
+        }
+
+        throw new Error(
+            data.message || "خطا در ارتباط با سرور"
+        );
+    }
+
+    return data;
+}
+
+// ================================
+// تبدیل اطلاعات وظایف
+// ================================
+
 function normalizeTask(task) {
     const createdAt = task.created_at
         ? new Date(task.created_at)
@@ -52,36 +145,27 @@ function normalizeTask(task) {
     };
 }
 
-// تاریخ امروز در داشبورد
-document.getElementById("todayDate").textContent =
-    new Intl.DateTimeFormat("fa-IR", {
-        weekday: "long",
-        day: "numeric",
-        month: "long",
-        year: "numeric"
-    }).format(new Date());
+// ================================
+// تاریخ داشبورد
+// ================================
 
-// ارتباط با API
-async function apiRequest(url, options = {}) {
-    const response = await fetch(url, {
-        ...options,
-        headers: {
-            "Content-Type": "application/json",
-            ...options.headers
-        }
-    });
-
-    const data = await response.json();
-
-    if (!response.ok) {
-        throw new Error(data.message || "خطا در ارتباط با سرور");
-    }
-
-    return data;
+if (todayDateElement) {
+    todayDateElement.textContent =
+        new Intl.DateTimeFormat("fa-IR", {
+            weekday: "long",
+            day: "numeric",
+            month: "long",
+            year: "numeric"
+        }).format(new Date());
 }
 
-// دریافت وظایف از دیتابیس
+// ================================
+// دریافت وظایف
+// ================================
+
 async function loadTasks() {
+    if (isLoading) return;
+
     try {
         isLoading = true;
 
@@ -90,28 +174,35 @@ async function loadTasks() {
 
         const data = await apiRequest(API_URL);
 
-        tasks = data.tasks.map(normalizeTask);
+        tasks = Array.isArray(data.tasks)
+            ? data.tasks.map(normalizeTask)
+            : [];
 
-        isLoading = false;
         renderTasks();
 
     } catch (error) {
-        isLoading = false;
-
         console.error("Load tasks error:", error);
 
         taskList.innerHTML =
-            '<div class="empty-state">دریافت وظایف ناموفق بود. اتصال اینترنت را بررسی کن.</div>';
+            '<div class="empty-state">دریافت وظایف ناموفق بود. دوباره تلاش کن.</div>';
+
+    } finally {
+        isLoading = false;
     }
 }
 
+// ================================
 // فیلتر وظایف
+// ================================
+
 function getVisibleTasks() {
     const selectedDate = dateFilter.value;
     const selectedStatus = statusFilter.value;
 
-    return tasks.filter(task => {
+    const today = getToday();
+    const lastAllowedDate = addDays(today, 7);
 
+    return tasks.filter(task => {
         let dateMatches = true;
         let statusMatches = true;
 
@@ -138,9 +229,11 @@ function getVisibleTasks() {
     }).sort((a, b) => a.date.localeCompare(b.date));
 }
 
+// ================================
 // نمایش وظایف
-function renderTasks() {
+// ================================
 
+function renderTasks() {
     const visibleTasks = getVisibleTasks();
 
     taskList.innerHTML = "";
@@ -151,19 +244,21 @@ function renderTasks() {
     }
 
     visibleTasks.forEach(task => {
-
         const item = document.createElement("div");
         item.className = "task-item";
 
+        // چک‌باکس تکمیل وظیفه
         const checkbox = document.createElement("input");
+
         checkbox.type = "checkbox";
         checkbox.className = "task-check";
         checkbox.checked = task.completed;
-        checkbox.setAttribute("aria-label", "تغییر وضعیت وظیفه");
+        checkbox.setAttribute(
+            "aria-label",
+            "تغییر وضعیت وظیفه"
+        );
 
-        // تغییر وضعیت در دیتابیس
         checkbox.addEventListener("change", async () => {
-
             checkbox.disabled = true;
 
             try {
@@ -181,6 +276,7 @@ function renderTasks() {
             }
         });
 
+        // اطلاعات وظیفه
         const info = document.createElement("div");
         info.className = "task-info";
 
@@ -205,15 +301,18 @@ function renderTasks() {
 
         info.append(title, priority);
 
+        // دکمه حذف
         const deleteButton = document.createElement("button");
+
         deleteButton.className = "delete-task";
         deleteButton.type = "button";
         deleteButton.textContent = "×";
-        deleteButton.setAttribute("aria-label", "حذف وظیفه");
+        deleteButton.setAttribute(
+            "aria-label",
+            "حذف وظیفه"
+        );
 
-        // حذف از دیتابیس
         deleteButton.addEventListener("click", async () => {
-
             if (!confirm("آیا از حذف این وظیفه مطمئنی؟")) {
                 return;
             }
@@ -241,9 +340,11 @@ function renderTasks() {
     updateStats();
 }
 
+// ================================
 // آمار داشبورد
-function updateStats() {
+// ================================
 
+function updateStats() {
     const total = tasks.length;
 
     const completed = tasks.filter(
@@ -288,9 +389,11 @@ function updateStats() {
                 : "شروع کن!";
 }
 
-// افزودن وظیفه به دیتابیس
-taskForm.addEventListener("submit", async event => {
+// ================================
+// افزودن وظیفه
+// ================================
 
+taskForm.addEventListener("submit", async event => {
     event.preventDefault();
 
     const title = taskInput.value.trim();
@@ -325,6 +428,7 @@ taskForm.addEventListener("submit", async event => {
 
     } catch (error) {
         alert(error.message);
+
     } finally {
         if (submitButton) {
             submitButton.disabled = false;
@@ -332,20 +436,61 @@ taskForm.addEventListener("submit", async event => {
     }
 });
 
+// ================================
 // فیلترها
+// ================================
+
 dateFilter.addEventListener("change", renderTasks);
 statusFilter.addEventListener("change", renderTasks);
 
+// ================================
 // منوی موبایل
-document.getElementById("menuToggle").addEventListener("click", () => {
-    document.getElementById("sidebar").classList.toggle("open");
-});
+// ================================
+
+if (menuToggle && sidebar) {
+    menuToggle.addEventListener("click", () => {
+        sidebar.classList.toggle("open");
+    });
+}
 
 document.querySelectorAll(".side-link").forEach(link => {
     link.addEventListener("click", () => {
-        document.getElementById("sidebar").classList.remove("open");
+        sidebar?.classList.remove("open");
     });
 });
 
+// ================================
+// خروج از حساب
+// ================================
+
+if (logoutButton) {
+    logoutButton.addEventListener("click", async () => {
+        const confirmed = confirm(
+            "آیا می‌خواهی از حساب خود خارج شوی؟"
+        );
+
+        if (!confirmed) return;
+
+        logoutButton.disabled = true;
+
+        try {
+            await apiRequest("/api/logout", {
+                method: "POST"
+            });
+
+            csrfToken = null;
+
+            window.location.href = "/login.html";
+
+        } catch (error) {
+            alert(error.message);
+            logoutButton.disabled = false;
+        }
+    });
+}
+
+// ================================
 // شروع برنامه
+// ================================
+
 loadTasks();
